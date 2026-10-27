@@ -4,6 +4,21 @@
 
 export const CHANGELOG = [
     {
+        version: '5.0',
+        date: '2026-10-28',
+        changes: [
+            'A 3D table: everyone sits around one table with their own playmat, from 2 to 8 players. Pick cards up, drag them around, drop them on piles or other players\' mats, tap, flip and stack them, and see everyone\'s cursor and the cards they\'re carrying as they move. It\'s the default on computers and tablets; the 2D board is one click away (the 2D / 3D button) and both can be used at the same table',
+            'Your hand sits at the bottom of the screen: drag a card onto the table or a pile, or double-click it to play it. Hovering a card shows it large beside it',
+            'Moving around: left-drag the felt or WASD to move, right-drag or Q/E to turn, the wheel to zoom, 1–8 to look at someone\'s side (or click their name), V to come back, O for the whole table. Middle-drag draws a selection box',
+            'Quick keys on the card under the cursor (or the whole selection): T or Space tap, F flip, Del graveyard, X exile, H hand, L library, + and - counters, G piles them up, C draws a card, U untaps all, Ctrl+Z undoes. ? lists them all. Everything is also in the right-click menus',
+            'Face-down cards no longer tell other players what they are: only their owner sees the name and art',
+            'Playmats: pick a colour, paste an image link (from any site) or upload your own picture, and choose a sleeve colour for your card backs. It follows you to every table',
+            'Shared piles sit on the table: make one where you right-click, drag cards on and off, Shift+drag to move it. Drawing on the table works like the 2D pen, and everyone sees it',
+            'Reveal the top card of your library shows it to you too now, and says who revealed it',
+            'Game time, turn time and each player\'s total now add up to the second: the clock starts with the first turn, not the mulligans',
+        ],
+    },
+    {
         version: '4.1',
         date: '2026-10-27',
         changes: [

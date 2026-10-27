@@ -991,6 +991,24 @@ function loadable(url) {
     return tryOne(direct).then(ok => ok || tryOne(proxied(url)));
 }
 
+// A mat is drawn ~1260 px wide, so anything bigger is wasted bytes: scale
+// it down to 1600 px and re-encode (WebP keeps transparency; JPEG where the
+// browser can't write WebP). Keeps uploads well under proxy body limits.
+async function shrinkForMat(file) {
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (_) { return null; }
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && file.size < 700 * 1024) { bmp.close?.(); return file; }
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const encode = (type, q) => new Promise(res => c.toBlob(res, type, q));
+    let out = await encode('image/webp', 0.86);
+    if (!out || out.type !== 'image/webp' || out.size > 900 * 1024) out = await encode('image/jpeg', 0.84);
+    return out || file;
+}
+
 function MatModal({ mat, onClose }) {
     const [preset, setPreset] = useState(mat.preset || 'midnight');
     const [image, setImage] = useState(mat.image && !mat.image.startsWith('/') ? mat.image : '');
@@ -1012,10 +1030,12 @@ function MatModal({ mat, onClose }) {
     });
     const apply = (next) => save({ preset, image: mat.image || null, sleeve: sleeve || null, ...next });
 
-    const upload = async (blob) => {
-        if (!blob) return false;
-        if (blob.size > 6 * 1024 * 1024) { setStatus({ kind: 'error', text: 'That image is over 6 MB.' }); return false; }
+    const upload = async (file) => {
+        if (!file) return false;
         setStatus({ kind: 'busy', text: 'Uploading…' });
+        const blob = await shrinkForMat(file);
+        if (!blob) { setStatus({ kind: 'error', text: 'That file couldn\'t be read as an image.' }); return false; }
+        if (blob.size > 6 * 1024 * 1024) { setStatus({ kind: 'error', text: 'That image is over 6 MB.' }); return false; }
         const res = await mats.upload(blob);
         if (!res?.url) { setStatus({ kind: 'error', text: res?.error || 'Upload failed.' }); return false; }
         if (await apply({ image: res.url })) {
