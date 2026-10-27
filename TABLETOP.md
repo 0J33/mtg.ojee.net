@@ -227,3 +227,35 @@ undoable event.
 5. look & feel: environment, animations, sounds, mats ui
 6. demo: one-origin build, local server, quick tunnel, multi-browser test
 7. (after you've played it) release prep: changelog, version, deploy
+
+## demo (local, shareable)
+
+```bash
+cd client && REACT_APP_SERVER_URL= npx react-scripts build && cd ..   # same-origin build
+demo/run.sh &          # own mongod :27018, server :5003 serving the build, quick tunnel
+cat ~/.cache/mtg-tabletop/url.txt                                   # the share link
+node demo/setup.mjs http://localhost:5003                           # once: alice…hank / password123, 2 decks each
+node demo/bots.mjs "$(cat ~/.cache/mtg-tabletop/url.txt)" ROOMCODE bob carol --play   # optional opponents
+demo/stop.sh
+```
+
+the link changes if the tunnel has to be recreated — always use the file.
+the demo has its own database (`~/.cache/mtg-tabletop/mongodata`), so real
+mtg.ojee.net accounts don't exist there: register fresh ones or use the
+fixture users.
+
+## status (2026-10-27)
+
+done and tested in a real (headless, software-gl) browser: table for 1–8
+seats, mats, piles, hand dock, drag from hand / library / piles, group drag,
+box select, tap / flip / counters / zone hotkeys, cascades and auto-placement,
+hover preview, card / pile / felt / nameplate menus (same items as 2d), zone
+browser, seat views, overview, live cursors and carried cards, face-down and
+hand redaction (checked from a second player's browser), 2d ↔ 3d switch,
+phone layout, mat & sleeve picker, same-origin demo through the tunnel.
+240 cards on an 8-seat table: ~356 draw calls, ~1.1 ms/frame in software gl.
+
+not yet: table scribbles (2d only), shared piles drawn on the table (the
+piles panel works), an image proxy for mat urls without cors, long-press
+preview on touch (menu → view instead), pinch/twist gestures driven by real
+touch hardware, a fps check on a real gpu.

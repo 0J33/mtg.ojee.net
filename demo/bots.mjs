@@ -9,7 +9,11 @@ const { io } = require('socket.io-client');
 
 const [server = 'http://localhost:5003', code, ...rest] = process.argv.slice(2);
 const play = rest.includes('--play');
+const fillArg = rest.find(a => a.startsWith('--fill='));
+const fill = fillArg ? parseInt(fillArg.slice(7), 10) : 0;
 const names = rest.filter(a => !a.startsWith('--'));
+// --fill=N: once the game starts, each bot puts N cards from its library
+// onto the battlefield (a busy late-game board, for testing).
 if (!code || !names.length) { console.error('usage: node demo/bots.mjs <server> <ROOM> bob carol [--play]'); process.exit(1); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -23,6 +27,7 @@ async function bot(name, i) {
     const s = io(server, { extraHeaders: { Cookie: cookie }, transports: ['websocket'] });
     let state = null;
     let busy = false;
+    let filled = false;
     s.on('gameState', (st) => { state = st; tick(); });
     await new Promise(res => s.on('connect', res));
     await new Promise(res => s.emit('joinRoom', { roomCode: code, userId, username: name }, (ack) => { if (ack?.error) console.error(name, ack.error); res(); }));
@@ -49,6 +54,14 @@ async function bot(name, i) {
         if (state.mulliganPhase && meP.firstPlayerRoll == null) {
             busy = true; await sleep(800 + Math.random() * 1200);
             s.emit('rollForFirstPlayer', {}); busy = false; return;
+        }
+        if (fill && !filled && state.started && !state.mulliganPhase) {
+            filled = true; busy = true;
+            for (let k = 0; k < fill; k++) {
+                s.emit('moveCard', { instanceId: '__top', fromZone: 'library', toZone: 'battlefield', targetPlayerId: userId });
+                await sleep(40);
+            }
+            busy = false;
         }
         if (!play || !state.started || state.mulliganPhase) return;
         if (state.players[state.turnIndex]?.userId !== userId) return;

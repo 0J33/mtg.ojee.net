@@ -335,12 +335,14 @@
     top: auto; bottom: 108px; left: 6px; right: 6px;
     flex-direction: row; overflow-x: auto; scrollbar-width: none;
 }
-.tt-root.compact .tt-seat { min-width: 0; grid-template-columns: 8px auto auto; padding: 6px 8px; }
+.tt-root.compact .tt-seat { min-width: 0; display: flex; flex: 0 0 auto; gap: 6px; padding: 6px 9px; }
 .tt-root.compact .tt-seat-hand { display: none; }
-.tt-root.compact .tt-seat-name { max-width: 70px; font-size: 0.9rem; }
+.tt-root.compact .tt-seat-name { max-width: 64px; font-size: 0.9rem; }
 .tt-root.compact .tt-plate { padding: 2px 8px 2px 6px; }
 .tt-root.compact .tt-plate-chip { display: none; }
-.tt-root.compact .tt-life { left: auto; right: 6px; top: 56px; bottom: auto; grid-template-columns: 40px auto 40px; padding: 4px; }
+.tt-root.compact .tt-life { left: auto; right: 6px; top: 60px; bottom: auto; grid-template-columns: 40px auto 40px; padding: 4px; }
+.tt-root.compact .tt-icon { min-height: 40px; justify-content: center; }
+.tt-root.compact .tt-icon span { display: none; }
 .tt-root.compact .tt-life-num { font-size: 1.5rem; min-width: 48px; }
 .tt-root.compact .tt-life button { height: 40px; }
 .tt-root.compact .tt-life-chips { display: none; }

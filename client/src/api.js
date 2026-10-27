@@ -1,4 +1,4 @@
-const API = process.env.REACT_APP_SERVER_URL || 'http://localhost:5002';
+const API = process.env.REACT_APP_SERVER_URL ?? 'http://localhost:5002';
 
 async function request(path, options = {}) {
     const res = await fetch(`${API}${path}`, {

@@ -305,9 +305,19 @@ export default class TableView {
     // ─── camera presets ───────────────────────────────────────────────
 
     seatView(seat, { close = false } = {}) {
-        const t = matToWorld(seat, 0, close ? 2 : -1);
         const portrait = this.engine.size.h > this.engine.size.w;
-        return { tx: t.x, tz: t.z, yaw: seat.theta, pitch: close ? 1.05 : 0.95, dist: (close ? 100 : 106) * (portrait ? 1.75 : 1) };
+        if (portrait) {
+            // Phones: look nearly straight down so the wide mat fills the
+            // narrow screen instead of leaving a band of empty felt above it.
+            const t = matToWorld(seat, 0, -6);
+            const aspect = Math.max(0.3, this.engine.size.w / this.engine.size.h);
+            const halfFov = (this.engine.camera.fov * Math.PI) / 360;
+            const fit = (MAT_W * 1.04) / (2 * Math.tan(halfFov) * aspect);
+            return { tx: t.x, tz: t.z, yaw: seat.theta, pitch: 1.32, dist: Math.max(95, fit) };
+        }
+        // Aim a little toward the near edge so the land row clears the hand dock.
+        const t = matToWorld(seat, 0, close ? -3 : -5);
+        return { tx: t.x, tz: t.z, yaw: seat.theta, pitch: close ? 1.05 : 0.97, dist: close ? 106 : 110 };
     }
 
     goHome(instant = false) {
@@ -318,7 +328,10 @@ export default class TableView {
 
     goOverview(instant = false) {
         const portrait = this.engine.size.h > this.engine.size.w;
-        this.rig.flyTo({ tx: 0, tz: 0, yaw: this.mySeat?.theta || 0, pitch: 1.32, dist: this.tableRadius * (portrait ? 3.6 : 2.25) }, { instant });
+        // Nudge the centre toward my seat so my own mat clears the hand dock.
+        const th = this.mySeat?.theta || 0;
+        const k = this.mySeat ? this.tableRadius * 0.1 : 0;
+        this.rig.flyTo({ tx: Math.sin(th) * k, tz: Math.cos(th) * k, yaw: th, pitch: 1.3, dist: this.tableRadius * (portrait ? 3.6 : 2.4) }, { instant });
     }
 
     goSeat(index) {

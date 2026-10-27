@@ -12,16 +12,19 @@ const app = express();
 const server = http.createServer(app);
 const PORT = process.env.PORT || 5002;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
+// CLIENT_URL may list several origins, comma-separated (local dev + a demo link).
+const ORIGINS = CLIENT_URL.split(',').map(s => s.trim()).filter(Boolean);
+const corsOrigin = ORIGINS.length > 1 ? ORIGINS : ORIGINS[0];
 
 const io = new Server(server, {
-    cors: { origin: CLIENT_URL, credentials: true },
+    cors: { origin: corsOrigin, credentials: true },
 });
 
 // Trust proxy (Cloudflare/nginx) for secure cookies
 app.set('trust proxy', 1);
 
 // Middleware
-app.use(cors({ origin: CLIENT_URL, credentials: true }));
+app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 app.use(authMiddleware);
@@ -54,6 +57,19 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
 // How many public tables are open - all a signed-out visitor gets to know.
 app.get('/api/rooms/open', (req, res) => res.json(require('./socket/lobby').openCounts()));
+
+// SERVE_CLIENT=1 serves client/build from this process too, so the whole app
+// (pages, API, socket) lives on one origin — what a demo tunnel needs. Prod
+// keeps nginx serving the client.
+if (process.env.SERVE_CLIENT) {
+    const path = require('path');
+    const build = path.join(__dirname, '..', 'client', 'build');
+    app.use(express.static(build, { index: false, maxAge: '1h' }));
+    app.get(/^\/(?!api\/|socket\.io\/).*/, (req, res) => {
+        res.set('Cache-Control', 'no-cache');
+        res.sendFile(path.join(build, 'index.html'));
+    });
+}
 
 // Socket.io
 registerSocketHandlers(io);
