@@ -373,10 +373,42 @@ export default class TableView {
         this.strokes.delete(id);
     }
 
+    // pen: null, or { mode: 'pen' | 'erase', color, size } with size in cm.
     setPen(pen) {
         this.pen = pen;
-        this.engine.renderer.domElement.style.cursor = pen ? (pen.mode === 'erase' ? 'cell' : 'crosshair') : '';
+        this.engine.renderer.domElement.style.cursor = pen ? 'none' : '';
+        if (!pen && this.brushRing) this.brushRing.visible = false;
+        this.engine.invalidate();
     }
+
+    setDrawingsHidden(hidden) {
+        this.drawLayer.visible = !hidden;
+        this.engine.invalidate();
+    }
+
+    // The brush outline under the pointer while drawing: its real size on
+    // the felt, in the pen colour (white for the eraser).
+    _brushAt(clientX, clientY) {
+        if (!this.pen) return;
+        if (!this.brushRing) {
+            this.brushRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2),
+                new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }),
+            );
+            this.brushRing.renderOrder = 9;
+            this.engine.scene.add(this.brushRing);
+        }
+        const pt = this.tablePoint(clientX, clientY, 0.14);
+        if (!pt) { this.brushRing.visible = false; return; }
+        const r = this.pen.mode === 'erase' ? this._eraseRadius() : Math.max(0.15, this.pen.size / 2);
+        this.brushRing.visible = true;
+        this.brushRing.position.set(pt.x, 0.16, pt.z);
+        this.brushRing.scale.setScalar(r);
+        this.brushRing.material.color.set(this.pen.mode === 'erase' ? '#ffffff' : this.pen.color);
+        this.engine.invalidate();
+    }
+
+    _eraseRadius() { return Math.max(1.2, (this.pen?.size || 0.5) * 1.6); }
 
     _drawStart(e) {
         const pt = this.tablePoint(e.clientX, e.clientY, 0.14);
@@ -407,7 +439,7 @@ export default class TableView {
         const g = this.gesture;
         for (const [id, mesh] of this.strokes) {
             const pts = mesh.userData.stroke?.points || [];
-            if (pts.some(p => Math.hypot(p.x - pt.x, p.z - pt.z) < 1.6)) {
+            if (pts.some(p => Math.hypot(p.x - pt.x, p.z - pt.z) < this._eraseRadius())) {
                 g.ids.add(id);
                 this._removeStroke(id, true);
             }
@@ -627,7 +659,10 @@ export default class TableView {
         this._onWheel = (e) => this._wheel(e);
         this._onCtx = (e) => e.preventDefault();
         this._onDbl = (e) => this._dblClick(e);
-        this._onLeave = () => { if (!this.drag) this._setHover(null); };
+        this._onLeave = () => {
+            if (!this.drag) this._setHover(null);
+            if (this.brushRing) { this.brushRing.visible = false; this.engine.invalidate(); }
+        };
         el.addEventListener('pointerdown', this._onDown);
         window.addEventListener('pointermove', this._onMove);
         window.addEventListener('pointerup', this._onUp);
@@ -682,7 +717,9 @@ export default class TableView {
         }
         if (e.pointerType === 'touch') return this._touchMove(e, prev);
         const g = this.gesture;
+        if (this.pen) this._brushAt(e.clientX, e.clientY);
         if (!g) {
+            if (this.pen) { this._sendLive(e.clientX, e.clientY); return; }
             if (e.target === this.engine.renderer.domElement) this._queueHover(e.clientX, e.clientY);
             this._sendLive(e.clientX, e.clientY);
             return;

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMe
 import socket from '../socket';
 import TableView from './TableView';
 import HandDock from './HandDock';
+import DrawTools from './DrawTools';
 import ContextMenu from '../components/ContextMenu';
 import CardHoverPreview from '../components/CardHoverPreview';
 import Icon from '../components/Icons';
@@ -52,7 +53,26 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     const [dropTarget, setDropTarget] = useState(null);
     const [dragging, setDragging] = useState(false);
     const [selectMode, setSelectMode] = useState(false);
-    const [pen, setPen] = useState(null); // null | { mode, color, size }
+    const [drawOn, setDrawOn] = useState(false);
+    const [drawHidden, setDrawHidden] = useState(false);
+    const onPen = useCallback((pen) => viewRef.current?.setPen(pen), []);
+    const moreRef = useRef(null);
+    const moreBtnRef = useRef(null);
+    // The More panel closes on any click outside it (and after a tile).
+    useEffect(() => {
+        if (!moreOpen) return;
+        const down = (e) => {
+            if (moreRef.current?.contains(e.target) || moreBtnRef.current?.contains(e.target)) return;
+            setMoreOpen(false);
+        };
+        window.addEventListener('pointerdown', down, true);
+        return () => window.removeEventListener('pointerdown', down, true);
+    }, [moreOpen]);
+    const MoreTile = useCallback(({ icon, label, onClick, keep }) => (
+        <button className="tt-more-tile" onClick={(e) => { if (!keep) setMoreOpen(false); onClick(e); }}>
+            <Icon name={icon} size={18} /><span>{label}</span>
+        </button>
+    ), []);
     const [fps, setFps] = useState(null);
     const compact = isTouch && Math.min(window.innerWidth, window.innerHeight) < 760;
 
@@ -131,7 +151,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     }, [selectedIds]);
 
     useEffect(() => { if (viewRef.current) viewRef.current.selectMode = selectMode; }, [selectMode]);
-    useEffect(() => { viewRef.current?.setPen(pen); }, [pen]);
+    useEffect(() => { viewRef.current?.setDrawingsHidden(drawHidden); }, [drawHidden]);
 
     // Your saved mat follows you to every table.
     useEffect(() => {
@@ -345,7 +365,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 { label: 'Find any card...', onClick: () => A.openSearch('add') },
                 { label: 'Roll dice / flip coin...', onClick: A.openDice },
                 { label: 'New shared pile', onClick: () => socket.emit('createPile', {}) },
-                { label: 'Draw on the table  (P)', onClick: () => setPen({ mode: 'pen', color: me?.avatarColor || '#d4af6f', size: 0.5 }) },
+                { label: 'Draw on the table  (P)', onClick: () => setDrawOn(true) },
                 { label: 'Untap all  (U)', onClick: A.untapAll },
             ];
         }
@@ -438,8 +458,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             if (k === '`') { showFps.current = !showFps.current; setFps(showFps.current ? { ...v.engine.stats } : null); return; }
             if (k === 'f') v.keys.add('f');
             if (isSpectator) return;
-            if (k === 'p') { setPen(p => (p ? null : { mode: 'pen', color: meRef.current?.avatarColor || '#d4af6f', size: 0.5 })); return; }
-            if (k === 'escape') { setPen(null); return; }
+            if (k === 'p') { setDrawOn(d => !d); return; }
+            if (k === 'escape') { setDrawOn(false); return; }
             switch (k) {
                 case 't': case 'q': case 'e': act('tap'); break;
                 case 'f': act('flip'); break;
@@ -612,46 +632,49 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                             <button className="tt-icon" onClick={() => a.openSearch('token')} title="Create a token"><Icon name="plus" size={17} /><span>Token</span></button>
                             <button className="tt-icon" onClick={() => a.openSearch('add')} title="Find any card"><Icon name="eye" size={17} /><span>Card</span></button>
                             <button className="tt-icon" onClick={a.openDice} title="Dice & coins"><Icon name="star" size={17} /><span>Dice</span></button>
+                            <button className="tt-icon" onClick={a.viewDeck} title="Your whole decklist"><Icon name="copy" size={17} /><span>Deck</span></button>
                         </>
                     )}
-                    <button className="tt-icon" onClick={() => setMoreOpen(o => !o)} title="More"><Icon name="expand" size={17} /><span>More</span></button>
+                    <button className={`tt-icon ${moreOpen ? 'on' : ''}`} ref={moreBtnRef} onClick={() => setMoreOpen(o => !o)} title="More"><Icon name="expand" size={17} /><span>More</span></button>
                     <button className="tt-mode" onClick={a.toggle2d} title="Switch to the 2d board">2D</button>
                 </div>
                 {moreOpen && (
-                    <div className="tt-more tt-glass" onMouseLeave={() => !isTouch && setMoreOpen(false)}>
+                    <div className="tt-more tt-glass" ref={moreRef}>
                         {!isSpectator && started && compact && (
-                            <>
-                                <button onClick={() => { a.undo(); }}>Undo</button>
-                                <button onClick={() => { a.untapAll(); }}>Untap all</button>
-                                <button onClick={() => { setMoreOpen(false); a.openSearch('token'); }}>Create token</button>
-                                <button onClick={() => { setMoreOpen(false); a.openSearch('add'); }}>Find any card</button>
-                                <button onClick={() => { setMoreOpen(false); a.openDice(); }}>Dice &amp; coins</button>
-                            </>
+                            <MoreGroup title="Quick">
+                                <MoreTile icon="reset" label="Undo" onClick={a.undo} keep />
+                                <MoreTile icon="refresh" label="Untap all" onClick={a.untapAll} keep />
+                                <MoreTile icon="plus" label="Token" onClick={() => a.openSearch('token')} />
+                                <MoreTile icon="eye" label="Find card" onClick={() => a.openSearch('add')} />
+                                <MoreTile icon="star" label="Dice" onClick={a.openDice} />
+                                <MoreTile icon="copy" label="My deck" onClick={a.viewDeck} />
+                            </MoreGroup>
                         )}
-                        {!isSpectator && started && (
-                            <>
-                                <button onClick={() => { setMoreOpen(false); a.viewDeck(); }}>View my deck</button>
-                                <button onClick={() => { setMoreOpen(false); a.openCustom(); }}>Custom cards</button>
-                                <button onClick={() => { setMoreOpen(false); a.mulligan(); }} disabled={!a.canMulligan}>Mulligan</button>
-                                {me && <button onClick={(e) => { setMoreOpen(false); a.playerMenu({ preventDefault() {}, clientX: e.clientX, clientY: e.clientY }, me); }}>My player menu (life, counters, concede…)</button>}
-                            </>
+                        {!isSpectator && (
+                            <MoreGroup title="Table">
+                                {started && <MoreTile icon="pencil" label="Custom cards" onClick={a.openCustom} />}
+                                <MoreTile icon="palette" label="Mat & sleeves" onClick={() => setMatOpen(true)} />
+                                <MoreTile icon="piles" label="Shared pile" onClick={() => socket.emit('createPile', {})} />
+                            </MoreGroup>
                         )}
-                        {!isSpectator && <button onClick={() => { setMoreOpen(false); setMatOpen(true); }}>Mat &amp; sleeves</button>}
-                        {!isSpectator && <button onClick={() => { setMoreOpen(false); setPen({ mode: 'pen', color: me?.avatarColor || '#d4af6f', size: 0.5 }); }}>Draw on the table (P)</button>}
-                        {!isSpectator && <button onClick={() => { setMoreOpen(false); socket.emit('createPile', {}); }}>New shared pile</button>}
-                        {a.hasBracket && <button onClick={() => { setMoreOpen(false); a.openBracket(); }}>Tournament bracket</button>}
-                        <button onClick={() => { setMoreOpen(false); viewRef.current?.goOverview(); }}>Whole table view</button>
-                        <button onClick={() => { setMoreOpen(false); a.openSettings(); }}>Game settings</button>
-                        <button onClick={() => { setMoreOpen(false); setHelpOpen(true); }}>Controls</button>
-                        <button onClick={() => { setMoreOpen(false); a.openGuide(); }}>How to play</button>
-                        <button onClick={() => { setMoreOpen(false); a.toggle2d(); }}>Switch to 2D board</button>
-                        <button className="danger" onClick={() => { setMoreOpen(false); a.leave(); }}>Leave table</button>
+                        <MoreGroup title="Game">
+                            <MoreTile icon="settings" label="Settings" onClick={a.openSettings} />
+                            {a.hasBracket && <MoreTile icon="trophy" label="Bracket" onClick={a.openBracket} />}
+                            <MoreTile icon="cursor" label="Controls" onClick={() => setHelpOpen(true)} />
+                            <MoreTile icon="help" label="How to play" onClick={a.openGuide} />
+                        </MoreGroup>
+                        <button className="tt-more-leave" onClick={() => { setMoreOpen(false); a.leave(); }}>
+                            <Icon name="logout" size={15} /> Leave table
+                        </button>
                     </div>
                 )}
             </div>
 
             {/* Seat strip: everyone at a glance, one click to look at their side */}
             <div className="tt-seats">
+                <button className="tt-seat tt-seat-overview" onClick={() => viewRef.current?.goOverview()} title="See the whole table (O)">
+                    <Icon name="eye" size={14} /><span className="tt-seat-name">Whole table</span>
+                </button>
                 {players.map((p, i) => (
                     <button key={p.userId}
                         className={`tt-seat ${i === gameState.turnIndex && started ? 'turn' : ''} ${p.userId === user.id ? 'me' : ''} ${p.conceded ? 'out' : ''}`}
@@ -673,6 +696,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                     <button onClick={lifeBtn(me, -1)} onContextMenu={(e) => { e.preventDefault(); lifeBtn(me, -5)(e); }} title="-1 (right-click: -5)">−</button>
                     <div className="tt-life-num" title="Your life — right-click for the full player menu">{fmtNum(me.life)}</div>
                     <button onClick={lifeBtn(me, 1)} onContextMenu={(e) => { e.preventDefault(); lifeBtn(me, 5)(e); }} title="+1 (right-click: +5)">+</button>
+                    <button className="tt-life-more" onClick={(e) => playerMenuAt(e, me)} title="Counters, poison, commander damage, monarch, concede…">⋯</button>
                     {counterChips(me).length > 0 && (
                         <div className="tt-life-chips">{counterChips(me).map(([k, v]) => <span key={k}>{v != null ? `${fmtNum(v)} ` : ''}{k}</span>)}</div>
                     )}
@@ -702,17 +726,9 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 </button>
             )}
 
-            {pen && (
-                <div className="tt-pen tt-glass">
-                    {PEN_COLORS.map(c => (
-                        <button key={c} className={`tt-pen-color ${pen.mode === 'pen' && pen.color === c ? 'on' : ''}`} style={{ background: c }}
-                            onClick={() => setPen({ mode: 'pen', color: c, size: pen.size })} title="Pen" />
-                    ))}
-                    <button className={`tt-btn ${pen.size > 0.6 ? 'on' : ''}`} onClick={() => setPen({ ...pen, mode: 'pen', size: pen.size > 0.6 ? 0.5 : 1.2 })} title="Thin / thick">{pen.size > 0.6 ? 'Thick' : 'Thin'}</button>
-                    <button className={`tt-btn ${pen.mode === 'erase' ? 'primary' : ''}`} onClick={() => setPen({ ...pen, mode: pen.mode === 'erase' ? 'pen' : 'erase' })}>Eraser</button>
-                    <button className="tt-btn" onClick={() => socket.emit('clearDrawings', { mine: true })}>Clear mine</button>
-                    <button className="tt-btn primary" onClick={() => setPen(null)}>Done</button>
-                </div>
+            {!isSpectator && (
+                <DrawTools enabled={drawOn} onToggle={() => setDrawOn(d => !d)}
+                    hidden={drawHidden} onToggleHidden={() => setDrawHidden(h => !h)} onPen={onPen} />
             )}
 
             {pending && (
@@ -808,6 +824,15 @@ function PlacedPreview({ card, anchor }) {
     return <CardHoverPreview card={card} pos={first} />;
 }
 
+function MoreGroup({ title, children }) {
+    return (
+        <div className="tt-more-group">
+            <div className="tt-more-title">{title}</div>
+            <div className="tt-more-grid">{children}</div>
+        </div>
+    );
+}
+
 function dropLabel(t, players, meId) {
     const name = (id) => (id === meId ? 'your' : `${players.find(p => p.userId === id)?.username || ''}'s`);
     if (t.kind === 'pile') return `→ ${name(t.ownerId)} ${ZONE_LABELS[t.zone] || t.zone}${t.zone === 'library' ? ' (top · hold Shift for bottom)' : ''}`;
@@ -897,8 +922,6 @@ function HelpOverlay({ touch, onClose }) {
         </div>
     );
 }
-
-const PEN_COLORS = ['#d4af6f', '#e8e8e8', '#e06060', '#60a0e0', '#70c070', '#c080e0'];
 
 const SLEEVES = ['', '#7a1f24', '#1f3f7a', '#1f5a34', '#5a3a1a', '#4a2a6a', '#222222', '#c0c0c0', '#b8952f'];
 

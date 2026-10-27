@@ -99,18 +99,32 @@
 .tt-mode:hover { background: rgba(212, 175, 111, 0.12); }
 
 .tt-more {
-    position: absolute; top: 58px; right: 0;
-    display: flex; flex-direction: column; min-width: 240px; padding: 6px;
+    position: absolute; top: 60px; right: 0;
+    width: 300px; padding: 10px 10px 8px;
     z-index: 30;
 }
-.tt-more button {
-    text-align: left; background: transparent; border: 0; color: var(--bone);
-    font-family: 'EB Garamond', Georgia, serif; font-size: 1.02rem;
-    padding: 9px 12px; border-radius: 2px; cursor: pointer;
+.tt-more-group + .tt-more-group { margin-top: 10px; padding-top: 10px; border-top: 1px solid #2a2a2a; }
+.tt-more-title {
+    font-family: Cinzel, serif; font-size: 0.62rem; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--smoke); margin: 0 2px 6px;
 }
-.tt-more button:hover:not(:disabled) { background: rgba(212, 175, 111, 0.1); color: var(--gold-lit); }
-.tt-more button:disabled { opacity: 0.4; }
-.tt-more button.danger { color: var(--red); }
+.tt-more-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tt-more-tile {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    min-height: 64px; padding: 8px 4px;
+    background: rgba(255, 255, 255, 0.025); border: 1px solid #2a2a2a; border-radius: 3px;
+    color: var(--ash); cursor: pointer; transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.tt-more-tile span { font-family: Cinzel, serif; font-size: 0.62rem; letter-spacing: 0.1em; text-transform: uppercase; text-align: center; line-height: 1.2; }
+.tt-more-tile:hover { border-color: var(--gold); color: var(--gold-lit); background: rgba(212, 175, 111, 0.06); }
+.tt-more-leave {
+    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+    margin-top: 10px; padding: 9px; border-radius: 3px;
+    background: transparent; border: 1px solid rgba(216, 128, 128, 0.35); color: var(--red);
+    font-family: Cinzel, serif; font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer;
+}
+.tt-more-leave:hover { background: rgba(176, 68, 68, 0.15); border-color: var(--red); }
+.tt-icon.on { color: var(--gold-lit); border-color: var(--line); }
 
 /* ─── seat strip ────────────────────────────────────────────── */
 .tt-seats {
@@ -179,7 +193,7 @@
 /* ─── your life ─────────────────────────────────────────────── */
 .tt-life {
     position: absolute; left: 10px; bottom: 12px; z-index: 15;
-    display: grid; grid-template-columns: 44px auto 44px; align-items: center;
+    display: grid; grid-template-columns: 44px auto 44px 30px; align-items: center;
     padding: 6px; gap: 2px;
 }
 .tt-life button {
@@ -340,7 +354,7 @@
 .tt-root.compact .tt-seat-name { max-width: 64px; font-size: 0.9rem; }
 .tt-root.compact .tt-plate { padding: 2px 8px 2px 6px; }
 .tt-root.compact .tt-plate-chip { display: none; }
-.tt-root.compact .tt-life { left: auto; right: 6px; top: 60px; bottom: auto; grid-template-columns: 40px auto 40px; padding: 4px; }
+.tt-root.compact .tt-life { left: auto; right: 6px; top: 60px; bottom: auto; grid-template-columns: 40px auto 40px 30px; padding: 4px; }
 .tt-root.compact .tt-icon { min-height: 40px; justify-content: center; }
 .tt-root.compact .tt-icon span { display: none; }
 .tt-root.compact .tt-life-num { font-size: 1.5rem; min-width: 48px; }
@@ -349,21 +363,11 @@
 .tt-root.compact .tt-hand { height: 96px; margin-bottom: -6px; }
 .tt-root.compact .tt-hand-card.lift { bottom: 10px; }
 .tt-root.compact .tt-hand-count { display: none; }
-.tt-root.compact .tt-more { position: fixed; top: auto; bottom: 0; left: 0; right: 0; border-radius: 10px 10px 0 0; max-height: 70vh; overflow-y: auto; }
-.tt-root.compact .tt-more button { padding: 13px 14px; font-size: 1.1rem; }
+.tt-root.compact .tt-more { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; border-radius: 10px 10px 0 0; max-height: 75vh; overflow-y: auto; padding: 14px 12px 18px; }
+.tt-root.compact .tt-more-tile { min-height: 70px; }
 .tt-root.compact .tt-selectmode { bottom: 150px; }
 .tt-mode-on.compact-mode-touch .selection-bar { bottom: 104px; overflow-x: auto; flex-wrap: nowrap; }
 .tt-root.touch .tt-icon { min-width: 48px; min-height: 44px; }
-
-/* drawing toolbar */
-.tt-pen {
-    position: absolute; left: 50%; top: 66px; transform: translateX(-50%); z-index: 26;
-    display: flex; align-items: center; gap: 6px; padding: 6px 8px;
-}
-.tt-pen-color { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #111; cursor: pointer; box-shadow: 0 0 0 1px #3a3a3a; }
-.tt-pen-color.on { box-shadow: 0 0 0 2px var(--gold); }
-.tt-pen .tt-btn { padding: 7px 10px; }
-.tt-root.compact .tt-pen { top: auto; bottom: 150px; flex-wrap: wrap; justify-content: center; width: calc(100% - 24px); }
 
 /* mat dialog status */
 .tt-row-gap { margin-top: 8px; }
@@ -372,3 +376,15 @@
 .tt-matstatus.ok { border-color: rgba(212, 175, 111, 0.5); }
 .tt-matstatus.error { border-color: rgba(216, 128, 128, 0.6); color: var(--red); }
 .tt-matstatus.busy { color: var(--ash); font-style: italic; }
+
+.tt-life .tt-life-more { font-size: 1.1rem; border-color: transparent; color: var(--smoke); }
+.tt-life .tt-life-more:hover { color: var(--gold-lit); border-color: var(--line); }
+
+/* seat strip: the whole-table button heads the list */
+.tt-seat.tt-seat-overview { grid-template-columns: 14px 1fr; color: var(--ash); border-left-color: transparent; }
+.tt-seat.tt-seat-overview .tt-seat-name { font-family: Cinzel, serif; font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; }
+.tt-root.compact .tt-seat.tt-seat-overview .tt-seat-name { display: none; }
+
+/* the 2d board's drawing toolbar, placed for the table hud */
+.tt-root .tt-drawing-toolbar { top: 66px; z-index: 26; }
+.tt-root.compact .tt-drawing-toolbar { top: auto; bottom: 150px; }
