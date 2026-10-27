@@ -6,7 +6,8 @@ import ContextMenu from '../components/ContextMenu';
 import CardHoverPreview from '../components/CardHoverPreview';
 import Icon from '../components/Icons';
 import { buildCardMenu } from './menus';
-import { MAT_PRESETS } from './engine/textures';
+import { MAT_PRESETS, proxied } from './engine/textures';
+import { mats, matImageUrl } from '../api';
 import { ZONE_LABELS } from './layout';
 import { fmtNum } from '../utils';
 import * as sfx from '../sfx';
@@ -901,20 +902,91 @@ const PEN_COLORS = ['#d4af6f', '#e8e8e8', '#e06060', '#60a0e0', '#70c070', '#c08
 
 const SLEEVES = ['', '#7a1f24', '#1f3f7a', '#1f5a34', '#5a3a1a', '#4a2a6a', '#222222', '#c0c0c0', '#b8952f'];
 
+// Try an image link the way the table will: direct (needs CORS), then
+// through the server's relay. Resolves with the src that worked, or null.
+function loadable(url) {
+    const tryOne = (src) => new Promise((res) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const t = setTimeout(() => res(null), 12000);
+        img.onload = () => { clearTimeout(t); res(img.naturalWidth > 0 ? src : null); };
+        img.onerror = () => { clearTimeout(t); res(null); };
+        img.src = src;
+    });
+    const direct = matImageUrl(url);
+    if (url.startsWith('/')) return tryOne(direct);
+    return tryOne(direct).then(ok => ok || tryOne(proxied(url)));
+}
+
 function MatModal({ mat, onClose }) {
     const [preset, setPreset] = useState(mat.preset || 'midnight');
-    const [image, setImage] = useState(mat.image || '');
+    const [image, setImage] = useState(mat.image && !mat.image.startsWith('/') ? mat.image : '');
     const [sleeve, setSleeve] = useState(mat.sleeve || '');
+    const [status, setStatus] = useState(mat.image ? { kind: 'ok', text: 'Your mat uses an image.', src: matImageUrl(mat.image) } : null);
+    const fileRef = useRef(null);
     useEffect(() => {
         const k = (e) => { if (e.key === 'Escape') onClose(); };
         document.addEventListener('keydown', k);
         return () => document.removeEventListener('keydown', k);
     }, [onClose]);
-    const apply = (next) => {
-        const m = { preset, image: image.trim() || null, sleeve: sleeve || null, ...next };
-        socket.emit('setMat', m);
-        try { localStorage.setItem(MAT_KEY, JSON.stringify(m)); } catch (_) {}
+
+    const save = (m) => new Promise((resolve) => {
+        socket.emit('setMat', m, (res) => {
+            if (res?.error) { setStatus({ kind: 'error', text: res.error }); resolve(false); return; }
+            try { localStorage.setItem(MAT_KEY, JSON.stringify(res?.mat || m)); } catch (_) {}
+            resolve(true);
+        });
+    });
+    const apply = (next) => save({ preset, image: mat.image || null, sleeve: sleeve || null, ...next });
+
+    const upload = async (blob) => {
+        if (!blob) return false;
+        if (blob.size > 6 * 1024 * 1024) { setStatus({ kind: 'error', text: 'That image is over 6 MB.' }); return false; }
+        setStatus({ kind: 'busy', text: 'Uploading…' });
+        const res = await mats.upload(blob);
+        if (!res?.url) { setStatus({ kind: 'error', text: res?.error || 'Upload failed.' }); return false; }
+        if (await apply({ image: res.url })) {
+            setStatus({ kind: 'ok', text: 'Uploaded — your mat uses it now.', src: matImageUrl(res.url) });
+            setImage('');
+            return true;
+        }
+        return false;
     };
+
+    // Returns true when the mat now shows what's in the box.
+    const applyLink = async () => {
+        const u = image.trim();
+        if (!u) return true;
+        if (u.startsWith('data:image/')) {
+            // "Copy image" in some browsers gives the picture itself, not a link.
+            const blob = await fetch(u).then(r => r.blob()).catch(() => null);
+            return upload(blob);
+        }
+        if (!/^https?:\/\//i.test(u)) {
+            setStatus({ kind: 'error', text: 'That doesn\'t look like a link — it should start with https://' });
+            return false;
+        }
+        setStatus({ kind: 'busy', text: 'Checking the image…' });
+        const src = await loadable(u);
+        if (!src) {
+            setStatus({ kind: 'error', text: 'Couldn\'t load an image from that link. If it opens a web page (an imgur post, Pinterest, a Google Images result), open the picture itself and use “Copy image address” — or upload the file instead.' });
+            return false;
+        }
+        if (await apply({ image: u })) { setStatus({ kind: 'ok', text: 'Your mat uses this image now.', src }); return true; }
+        return false;
+    };
+
+    const onPaste = (e) => {
+        const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+        if (file) { e.preventDefault(); upload(file); }
+    };
+
+    const done = async () => {
+        const typed = image.trim();
+        if (typed && typed !== (mat.image || '')) { if (!(await applyLink())) return; }
+        onClose();
+    };
+
     return (
         <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
             <div className="tt-matmodal tt-glass">
@@ -922,19 +994,33 @@ function MatModal({ mat, onClose }) {
                 <div className="tt-field-label">Mat</div>
                 <div className="tt-swatches">
                     {Object.entries(MAT_PRESETS).map(([k, p]) => (
-                        <button key={k} className={`tt-swatch ${preset === k && !image ? 'on' : ''}`}
+                        <button key={k} className={`tt-swatch ${preset === k && !mat.image ? 'on' : ''}`}
                             style={{ background: `radial-gradient(circle at 50% 40%, ${p.glow}, ${p.base})`, borderColor: p.line }}
-                            onClick={() => { setPreset(k); setImage(''); apply({ preset: k, image: null }); }}>
+                            onClick={() => { setPreset(k); setImage(''); setStatus(null); save({ preset: k, image: null, sleeve: sleeve || null }); }}>
                             <span>{p.name}</span>
                         </button>
                     ))}
                 </div>
-                <div className="tt-field-label">Or an image (https link)</div>
+                <div className="tt-field-label">Or your own image</div>
                 <div className="tt-row">
-                    <input value={image} placeholder="https://…/playmat.jpg" onChange={e => setImage(e.target.value)} />
-                    <button className="tt-btn" onClick={() => apply({})}>Use</button>
+                    <input value={image} placeholder="Paste an image link (or the image itself)"
+                        onChange={e => setImage(e.target.value)}
+                        onPaste={onPaste}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } }} />
+                    <button className="tt-btn" onClick={applyLink} disabled={status?.kind === 'busy'}>Use link</button>
                 </div>
-                <p className="tt-note">The image has to allow embedding (most image hosts do). Everyone at the table sees your mat.</p>
+                <div className="tt-row tt-row-gap">
+                    <button className="tt-btn" onClick={() => fileRef.current?.click()} disabled={status?.kind === 'busy'}>Upload a file…</button>
+                    {mat.image && <button className="tt-btn" onClick={() => { setImage(''); setStatus(null); save({ preset, image: null, sleeve: sleeve || null }); }}>Remove image</button>}
+                    <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
+                </div>
+                {status && (
+                    <div className={`tt-matstatus ${status.kind}`}>
+                        {status.src && <img src={status.src} alt="" />}
+                        <span>{status.text}</span>
+                    </div>
+                )}
+                <p className="tt-note">JPEG, PNG, WebP or GIF, up to 6 MB. Wide images fit best (the mat is about 2:1). Everyone at the table sees your mat.</p>
                 <div className="tt-field-label">Sleeves</div>
                 <div className="tt-swatches small">
                     {SLEEVES.map(s => (
@@ -944,7 +1030,7 @@ function MatModal({ mat, onClose }) {
                     ))}
                 </div>
                 <p className="tt-note">Saved on this device and brought to every table you join.</p>
-                <button className="tt-btn primary" onClick={onClose}>Done</button>
+                <button className="tt-btn primary" onClick={done} disabled={status?.kind === 'busy'}>Done</button>
             </div>
         </div>
     );

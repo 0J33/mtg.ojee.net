@@ -450,8 +450,9 @@ export function matTexture({ preset, name, zones, image, w = 90, d = 48, slot = 
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => { try { shown = img; draw(img); tex.needsUpdate = true; onUpdate?.(); } catch (_) { shown = null; draw(null); } };
-        img.onerror = () => { if (!isProxied(img.src)) img.src = proxied(image); };
-        img.src = image;
+        const src = image.startsWith('/') ? `${SERVER_URL}${image}` : image;
+        img.onerror = () => { if (!isProxied(img.src) && !image.startsWith('/')) img.src = proxied(image); };
+        img.src = src;
     }
     return tex;
 }

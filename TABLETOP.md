@@ -231,7 +231,7 @@ undoable event.
 ## demo (local, shareable)
 
 ```bash
-cd client && REACT_APP_SERVER_URL= npx react-scripts build && cd ..   # same-origin build
+demo/build.sh          # same-origin build, swapped in only if it succeeds
 demo/run.sh &          # own mongod :27018, server :5003 serving the build, quick tunnel
 cat ~/.cache/mtg-tabletop/url.txt                                   # the share link
 node demo/setup.mjs http://localhost:5003                           # once: alice…hank / password123, 2 decks each
@@ -269,6 +269,11 @@ selected card to view.
 performance: 240 cards on 8 seats ≈ 356 draw calls, ~1.1 ms/frame in
 software gl; on the rtx 5060 at 1920×1080, 180 cards ≈ 0.3 ms/frame
 (p95 0.5 ms).
+
+mats: a preset, an image link (any host — `/api/img` relays ones without
+cors), a pasted image, or an uploaded file (`POST /api/mats`, ≤ 6 MB,
+stored by hash in `server/uploads/mats/`, gitignored). the dialog
+test-loads a link before using it and says why when it can't.
 
 not yet: a phone in the hand (touch was emulated), long-press-and-hold
 preview (tap a selected card instead).

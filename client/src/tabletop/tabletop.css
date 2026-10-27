@@ -364,3 +364,11 @@
 .tt-pen-color.on { box-shadow: 0 0 0 2px var(--gold); }
 .tt-pen .tt-btn { padding: 7px 10px; }
 .tt-root.compact .tt-pen { top: auto; bottom: 150px; flex-wrap: wrap; justify-content: center; width: calc(100% - 24px); }
+
+/* mat dialog status */
+.tt-row-gap { margin-top: 8px; }
+.tt-matstatus { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 10px; border-radius: 3px; border: 1px solid #3a3a3a; background: rgba(255,255,255,0.03); font-size: 1rem; }
+.tt-matstatus img { width: 120px; height: 64px; object-fit: cover; border-radius: 3px; flex: none; }
+.tt-matstatus.ok { border-color: rgba(212, 175, 111, 0.5); }
+.tt-matstatus.error { border-color: rgba(216, 128, 128, 0.6); color: var(--red); }
+.tt-matstatus.busy { color: var(--ash); font-style: italic; }

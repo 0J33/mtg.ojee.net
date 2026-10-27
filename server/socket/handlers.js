@@ -1358,9 +1358,10 @@ module.exports = function registerSocketHandlers(io) {
             if (!room) return callback?.({ error: 'Not in a room' });
             const player = getPlayerInRoom(room, currentUserId);
             if (!player) return callback?.({ error: 'Not in room' });
-            player.mat = sanitizeMat(input || {}, player.mat || {});
+            const { mat, error } = sanitizeMat(input || {}, player.mat || {});
+            player.mat = mat;
             broadcastRoomState(io, room);
-            callback?.({ success: true, mat: player.mat });
+            callback?.(error ? { error, mat } : { success: true, mat });
         });
 
         socket.on('updateCardPosition', ({ instanceId, x, y, zIndex }) => {

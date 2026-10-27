@@ -106,18 +106,26 @@ function ensurePlacements(room) {
 
 const MAT_PRESETS = new Set(['midnight', 'emerald', 'crimson', 'azure', 'umber', 'violet', 'slate', 'gold']);
 
+// An image link, or a mat uploaded to this server (/api/mats/<file>).
+const MAT_IMAGE = /^(https?:\/\/[^\s"'<>]{4,2000}|\/api\/mats\/[a-f0-9]{40}\.(jpg|png|webp|gif))$/;
+
+// Returns the cleaned mat; `error` is set when an image was asked for and
+// refused, so the client can say why instead of silently dropping it.
 function sanitizeMat(input = {}, prev = {}) {
     const out = { preset: prev.preset || 'midnight', image: prev.image || null, sleeve: prev.sleeve || null };
+    let error = null;
     if (typeof input.preset === 'string' && MAT_PRESETS.has(input.preset)) out.preset = input.preset;
     if ('image' in input) {
         const u = typeof input.image === 'string' ? input.image.trim() : '';
-        out.image = /^https:\/\/[^\s"'<>]{4,600}$/.test(u) ? u : null;
+        if (!u) out.image = null;
+        else if (MAT_IMAGE.test(u)) out.image = u;
+        else error = 'That isn\'t an image link (it should start with https://).';
     }
     if ('sleeve' in input) {
         const s = typeof input.sleeve === 'string' ? input.sleeve.trim() : '';
         out.sleeve = /^#[0-9a-fA-F]{6}$/.test(s) ? s : null;
     }
-    return out;
+    return { mat: out, error };
 }
 
 // Inside the battlefield area of a mat (not the pile columns, not off the edge)?

@@ -54,3 +54,19 @@ export const customCards = {
     share: (id) => request(`/api/custom-cards/${id}/share`),
     importShare: (code) => request('/api/custom-cards/share/import', { method: 'POST', body: JSON.stringify({ code }) }),
 };
+
+// Playmat images for the 3d table: raw image bytes in, a server path out.
+export const mats = {
+    upload: async (blob) => {
+        const res = await fetch(`${API}/api/mats`, {
+            method: 'POST', credentials: 'include', body: blob,
+            headers: { 'Content-Type': blob.type || 'application/octet-stream' },
+        });
+        return res.json().catch(() => ({ error: `Upload failed (${res.status})` }));
+    },
+};
+
+// Where a mat image actually loads from (uploaded mats are server paths).
+export function matImageUrl(image) {
+    return image && image.startsWith('/') ? `${API}${image}` : image;
+}

@@ -52,6 +52,7 @@ app.use('/api/import', require('./routes/import'));
 app.use('/api/custom-cards', require('./routes/customCards'));
 app.use('/api/draft', require('./routes/draft'));
 app.use('/api/img', require('./routes/img'));
+app.use('/api/mats', require('./routes/mats'));
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
