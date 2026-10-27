@@ -20,10 +20,37 @@ const FORMATS = [
 const FORMAT_NAME = Object.fromEntries([...FORMATS, ['draft', 'Draft']]);
 const IDLE_CLOSE_MIN = 60; // server closes a table after an hour with nobody at it
 
-// Scryfall image -> the art-only crop of the same card (server does the same for seats).
+// Scryfall image -> the art-only crop of the same card.
 const artCrop = (url) => (url && /cards\.scryfall\.io\//.test(url)
     ? url.replace(/\/(small|normal|large|png|border_crop)\//, '/art_crop/').replace(/\.png(\?|$)/, '.jpg$1')
     : null);
+
+// The picture for a deck or a seat: the card as its owner sees it, so a skin
+// wins over the printing and a custom card shows its own image. Scryfall
+// images become their art crop; anything else is a whole card, and the CSS
+// zooms in on where the art sits (.is-whole).
+const coverOf = (url) => {
+    if (!url) return null;
+    const crop = artCrop(url);
+    return crop ? { url: crop, whole: false } : { url, whole: true };
+};
+const deckCover = (deck) => {
+    const c = deck.commanders?.[0];
+    return coverOf(c && (c.skinUrl || c.imageUri || c.customImageUrl));
+};
+
+// The art, or the name's first letter when there is none or it won't load.
+function Cover({ as: Tag = 'span', className, art, letter, ...rest }) {
+    const [broken, setBroken] = useState(null);
+    const show = art && art.url !== broken;
+    return (
+        <Tag className={className} {...rest}>
+            {show
+                ? <img src={art.url} alt="" className={art.whole ? 'is-whole' : undefined} loading="lazy" onError={() => setBroken(art.url)} />
+                : letter}
+        </Tag>
+    );
+}
 
 const minutesSince = (t) => Math.max(0, Math.round((Date.now() - t) / 60000));
 function ago(t) {
@@ -63,14 +90,14 @@ function Seats({ table }) {
     return (
         <ol className="mh-seats" aria-label={`${table.seats.length} of ${table.maxPlayers} seats taken`}>
             {seats.map((s, i) => (
-                <li
+                <Cover
+                    as="li"
                     key={`${s.username}-${i}`}
                     className={`mh-seat ${s.online ? '' : 'is-away'} ${s.out ? 'is-out' : ''}`}
-                    style={s.art ? { backgroundImage: `url(${s.art})` } : undefined}
+                    art={coverOf(s.art)}
+                    letter={s.username.slice(0, 1).toUpperCase()}
                     title={`${s.username}${s.online ? '' : ' (away)'}${s.out ? ' (out)' : ''}`}
-                >
-                    {!s.art && s.username.slice(0, 1).toUpperCase()}
-                </li>
+                />
             ))}
             {Array.from({ length: empty }, (_, i) => <li key={`e${i}`} className="mh-seat is-empty" aria-hidden="true" />)}
             {table.seats.length > 8 && <li className="mh-seat-more">+{table.seats.length - 8}</li>}
@@ -390,12 +417,9 @@ export default function Lobby({ user, onJoinRoom, onLogout, pendingShareCode, on
                     )}
                     <ul className="mh-deck-list">
                         {(myDecks || []).map(deck => {
-                            const art = artCrop(deck.commanders?.[0]?.imageUri);
                             return (
                                 <li key={deck._id} className="mh-deck" onClick={() => renamingDeck !== deck._id && setViewingDeck(deck._id)}>
-                                    <span className="mh-deck-art" style={art ? { backgroundImage: `url(${art})` } : undefined} aria-hidden="true">
-                                        {!art && (deck.name || '?').slice(0, 1).toUpperCase()}
-                                    </span>
+                                    <Cover className="mh-deck-art" art={deckCover(deck)} letter={(deck.name || '?').slice(0, 1).toUpperCase()} aria-hidden="true" />
                                     <span className="mh-deck-text">
                                         {renamingDeck === deck._id ? (
                                             <input

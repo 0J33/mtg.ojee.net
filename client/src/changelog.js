@@ -4,6 +4,15 @@
 
 export const CHANGELOG = [
     {
+        version: '4.1',
+        date: '2026-10-27',
+        changes: [
+            'Deck covers on the home screen show the commander the way you play it: a skinned commander shows its skin, not the printing it was imported as',
+            'Custom-card commanders get a cover (the art from their card image) instead of a blank tile with a letter. The same goes for their seat on a table on the board',
+            'A cover whose image fails to load falls back to the deck\'s first letter instead of an empty dark tile',
+        ],
+    },
+    {
         version: '4.0',
         date: '2026-09-22',
         changes: [

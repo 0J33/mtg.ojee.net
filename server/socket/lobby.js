@@ -16,15 +16,12 @@ const LIST_DEBOUNCE_MS = 500;
 const onlineCount = (room) =>
     room.players.filter((p) => p.socketId).length + (room.spectators || []).filter((s) => s.socketId).length;
 
-// Scryfall image URL -> the art-only crop of the same card.
-function artCrop(url) {
-    if (!url || !/cards\.scryfall\.io\//.test(url)) return null;
-    return url.replace(/\/(small|normal|large|png|border_crop)\//, '/art_crop/').replace(/\.png(\?|$)/, '.jpg$1');
-}
-
+// The commander's front as its owner sees it (skin, printing, or custom card
+// image). The home screen turns Scryfall images into their art crop and
+// zooms in on the art of anything else.
 function seatArt(player) {
     const card = (player.zones?.commandZone || [])[0];
-    return card ? artCrop(card.imageUri) : null;
+    return (card && (card.skinUrl || card.imageUri || card.customImageUrl)) || null;
 }
 
 function summary(room, viewerId) {

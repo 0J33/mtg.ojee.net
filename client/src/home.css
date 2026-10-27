@@ -164,10 +164,13 @@
 .mh-seat {
     position: relative; width: 40px; height: 40px; border-radius: 50%;
     display: grid; place-items: center; overflow: hidden;
-    background: #1f1f1f center / cover no-repeat;
+    background: #1f1f1f;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 0 0 2px var(--mh-tone);
     font-family: 'Cinzel', serif; font-weight: 600; font-size: 0.92rem; color: var(--text);
 }
+.mh-seat > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* a whole card (custom or skinned off Scryfall): scale so the art box fills the ring */
+.mh-seat > img.is-whole { inset: auto; width: 163%; height: auto; max-width: none; left: -31.5%; top: -28%; }
 .mh-seat.is-away { filter: grayscale(0.85) brightness(0.6); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 0 0 2px var(--border); }
 .mh-seat.is-out { opacity: 0.4; }
 .mh-seat.is-empty { background: transparent; box-shadow: none; border: 1px dashed rgba(255, 255, 255, 0.22); }
@@ -193,7 +196,11 @@
 .mh-deck-list { list-style: none; margin: 0 -6px; padding: 0 6px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 0; }
 .mh-deck { position: relative; display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px; border-radius: 3px; border: 1px solid transparent; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
 .mh-deck:hover, .mh-deck:focus-within { background: var(--bg-elev); border-color: var(--border-soft); }
-.mh-deck-art { width: 64px; height: 47px; border-radius: 2px; background: #1c1c1c center / cover no-repeat; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(255, 255, 255, 0.06); display: grid; place-items: center; font-family: 'Cinzel', serif; color: var(--text-dim); }
+.mh-deck-art { position: relative; overflow: hidden; width: 64px; height: 47px; border-radius: 2px; background: #1c1c1c; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(255, 255, 255, 0.06); display: grid; place-items: center; font-family: 'Cinzel', serif; color: var(--text-dim); }
+.mh-deck-art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* a whole card: the art sits roughly 8-92% across and 13-56% down a card, so
+   zoom until that box fills the slot (art crops are the same 1.37 shape) */
+.mh-deck-art > img.is-whole { inset: auto; width: 119%; height: auto; max-width: none; left: -9.5%; top: -29%; }
 .mh-deck-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .mh-deck-name { font-family: 'Cinzel', serif; font-weight: 600; font-size: 0.9rem; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; border: none; padding: 0; min-height: 0; text-align: left; color: var(--text); text-transform: none; }
 .mh-deck-sub { font-style: italic; color: var(--text-mid); font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
