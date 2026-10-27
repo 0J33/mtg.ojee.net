@@ -5,7 +5,7 @@ const {
     pushUndo, popUndo, restoreSnapshot, appendChatMessage, INFINITE,
 } = require('./gameState');
 const lobby = require('./lobby');
-const { clampPos, ensurePlacements, sanitizeMat } = require('./tableLayout');
+const { clampPos, ensurePlacements, sanitizeMat, inBattlefield } = require('./tableLayout');
 
 // Returns true if `p` is eliminated (dead). Mirrors the client's logic:
 // zero/negative life, 21+ commander damage from any source, 10+ poison,
@@ -983,9 +983,12 @@ module.exports = function registerSocketHandlers(io) {
             if (toZone !== 'battlefield') { card.x = 0; card.y = 0; }
             if (toZone === 'battlefield' && px !== undefined) {
                 const pos = clampPos(px, py);
-                card.px = pos ? pos.px : null;
-                card.py = pos ? pos.py : null;
-                if (pos) card.zIndex = topZIndex(room) + 1;
+                const toOther = targetPlayer && sourcePlayer && targetPlayer !== sourcePlayer;
+                const keep = pos && (!toOther || inBattlefield(pos.px, pos.py));
+                card.px = keep ? pos.px : null;
+                card.py = keep ? pos.py : null;
+                card.pxOwner = targetPlayer?.userId || null;
+                if (keep) card.zIndex = topZIndex(room) + 1;
             } else if (toZone !== 'battlefield') {
                 card.px = null; card.py = null;
             }
@@ -1299,12 +1302,17 @@ module.exports = function registerSocketHandlers(io) {
                     const idx = p.zones.battlefield.findIndex(c => c.instanceId === m.instanceId);
                     if (idx === -1) continue;
                     const card = p.zones.battlefield[idx];
-                    card.px = pos.px;
-                    card.py = pos.py;
+                    const dest = target || p;
+                    // Handed to someone but dropped outside their battlefield
+                    // (their pile column, the rim): let it find a spot in their rows.
+                    const keep = dest === p || inBattlefield(pos.px, pos.py);
+                    card.px = keep ? pos.px : null;
+                    card.py = keep ? pos.py : null;
+                    card.pxOwner = dest.userId;
                     card.zIndex = ++z;
-                    if (target && target !== p) {
+                    if (dest !== p) {
                         p.zones.battlefield.splice(idx, 1);
-                        target.zones.battlefield.push(card);
+                        dest.zones.battlefield.push(card);
                         changedController++;
                     }
                     break;
@@ -1739,6 +1747,22 @@ module.exports = function registerSocketHandlers(io) {
                 to: targetPlayerIds === 'all' ? 'all' : `${targets.length} player(s)`,
             });
             callback?.({ success: true });
+        });
+
+        // Reveal the top card of your own library to the whole table — you
+        // included, since you don't know it either. Spectators see it too.
+        socket.on('revealLibraryTop', (_ = {}, callback) => {
+            const room = getRoom(currentRoom);
+            if (!room) return callback?.({ error: 'Not in a room' });
+            const me = getPlayerInRoom(room, currentUserId);
+            if (!me) return callback?.({ error: 'Not in room' });
+            const top = me.zones.library[0];
+            if (!top) return callback?.({ error: 'Your library is empty' });
+            const payload = { revealedBy: currentUserId, card: top };
+            for (const p of room.players) if (p.socketId) io.to(p.socketId).emit('cardRevealed', payload);
+            for (const sp of room.spectators || []) if (sp.socketId) io.to(sp.socketId).emit('cardRevealed', payload);
+            addAndBroadcastAction(io, room, currentUserId, 'revealCard', { cardName: top.name, to: 'all (top of library)' });
+            callback?.({ success: true, card: top });
         });
 
         // Helper for shared team life: when sharedTeamLife is on and the
@@ -2460,9 +2484,26 @@ module.exports = function registerSocketHandlers(io) {
         });
 
         // ─── DRAWING ────────────────────────────────────────────────────
-        socket.on('drawStroke', ({ strokeId, points, color, size, aspectRatio }) => {
+        socket.on('drawStroke', ({ strokeId, points, color, size, aspectRatio, space }) => {
             const room = getRoom(currentRoom);
             if (!room) return;
+
+            // 3d table strokes: world-space points on the felt, cm.
+            if (space === 'table') {
+                if (!Array.isArray(points) || points.length < 2 || points.length > 2000) return;
+                const pts = [];
+                for (const p of points) {
+                    const x = Number(p?.x), z = Number(p?.z);
+                    if (!isFinite(x) || !isFinite(z)) return;
+                    pts.push({ x: Math.round(Math.max(-400, Math.min(400, x)) * 10) / 10, z: Math.round(Math.max(-400, Math.min(400, z)) * 10) / 10 });
+                }
+                const col = typeof color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : '#d4af6f';
+                const sz = Math.max(0.1, Math.min(3, Number(size) || 0.5));
+                const stroke = { strokeId: typeof strokeId === 'string' ? strokeId.slice(0, 64) : uuidv4(), playerId: currentUserId, points: pts, color: col, size: sz, space: 'table' };
+                room.drawings.push(stroke);
+                broadcastToRoom(io, room, 'newStroke', stroke, socket.id);
+                return;
+            }
 
             // Clamp aspectRatio to a sane range so a bad client can't store
             // garbage that breaks rendering elsewhere. 0.1..10 covers every

@@ -82,6 +82,14 @@ function ensurePlacements(room) {
             if (zoneName === 'battlefield' || !Array.isArray(zones[zoneName])) continue;
             for (const c of zones[zoneName]) if (c && c.px != null) { c.px = null; c.py = null; }
         }
+        // Coordinates are only meaningful on the mat they were set for. A
+        // card that changed controller by any route (menu, take control,
+        // end-of-turn return) gets a proper spot in its new owner's rows.
+        for (const c of bf) {
+            if (c.px == null) continue;
+            if (!c.pxOwner) c.pxOwner = p.userId;
+            else if (c.pxOwner !== p.userId) { c.px = null; c.py = null; }
+        }
         const placed = bf.filter(c => c.px != null);
         let topZ = bf.reduce((m, c) => Math.max(m, c.zIndex || 0), 0);
         for (const c of bf) {
@@ -90,6 +98,7 @@ function ensurePlacements(room) {
             c.px = Math.round(pos.px * 100) / 100;
             c.py = Math.round(pos.py * 100) / 100;
             c.zIndex = ++topZ;
+            c.pxOwner = p.userId;
             placed.push(c);
         }
     }
@@ -111,4 +120,9 @@ function sanitizeMat(input = {}, prev = {}) {
     return out;
 }
 
-module.exports = { CARD_W, CARD_H, MAT_W, MAT_D, clampPos, ensurePlacements, sanitizeMat };
+// Inside the battlefield area of a mat (not the pile columns, not off the edge)?
+function inBattlefield(px, py) {
+    return Math.abs(px) <= BF_X + 3 && Math.abs(py) <= BF_Y + 2;
+}
+
+module.exports = { CARD_W, CARD_H, MAT_W, MAT_D, clampPos, ensurePlacements, sanitizeMat, inBattlefield };

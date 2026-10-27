@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import { SERVER_URL } from '../../socket';
+
+// Hosts without CORS headers can't feed WebGL directly; the server relays them.
+export function proxied(url) {
+    return `${SERVER_URL}/api/img?u=${encodeURIComponent(url)}`;
+}
+const isProxied = (url) => url.includes('/api/img?u=');
 
 // Texture cache with reference counting and an LRU for idle textures.
 //
@@ -65,7 +72,7 @@ export default class TextureCache {
             if (e.refs === 0 && e.waiters.size === 0) { this.entries.delete(url); continue; }
             e.state = 'loading';
             this.active++;
-            this.loader.load(url, (bitmap) => {
+            this.loader.load(e.viaProxy ? proxied(url) : url, (bitmap) => {
                 this.active--;
                 const tex = new THREE.Texture(bitmap);
                 tex.colorSpace = THREE.SRGBColorSpace;
@@ -82,6 +89,14 @@ export default class TextureCache {
                 this._pump();
             }, undefined, () => {
                 this.active--;
+                // Retry once through the relay before giving up.
+                if (!isProxied(url) && !e.viaProxy) {
+                    e.viaProxy = true;
+                    e.state = 'queued';
+                    this.queue.unshift(url);
+                    this._pump();
+                    return;
+                }
                 e.state = 'failed';
                 this.failed.add(url);
                 for (const w of e.waiters) w(null);
@@ -345,9 +360,11 @@ export const MAT_PRESETS = {
 // along the near edge. Drawn at 10px per cm.
 export function matTexture({ preset, name, zones, image }, onUpdate) {
     const P = MAT_PRESETS[preset] || MAT_PRESETS.midnight;
-    const W = 840, H = 460;
-    const c = canvas(W, H), x = c.getContext('2d');
+    // Laid out at 10px per cm, drawn at 1.5× so small labels stay crisp.
+    const W = 840, H = 460, K = 1.5;
+    const c = canvas(W * K, H * K), x = c.getContext('2d');
     const draw = (img) => {
+        x.setTransform(K, 0, 0, K, 0, 0);
         x.clearRect(0, 0, W, H);
         x.save(); roundRect(x, 0, 0, W, H, 18); x.clip();
         if (img) {
@@ -368,7 +385,7 @@ export function matTexture({ preset, name, zones, image }, onUpdate) {
                 x.lineTo(W / 2 + Math.cos(a) * 150, H / 2 + Math.sin(a) * 150); x.stroke();
             }
             x.globalAlpha = 1;
-            noise(x, W, H, 7);
+            noise(x, W * K, H * K, 7);
         }
         x.restore();
         // Border.
@@ -384,23 +401,36 @@ export function matTexture({ preset, name, zones, image }, onUpdate) {
             roundRect(x, cx - 34, cy - 46, 68, 92, 6); x.stroke();
         }
         x.setLineDash([]);
+        // Labels shrink to fit inside their slot (60px of a 68px outline);
+        // two-word labels can't wrap, so they just get smaller.
         x.globalAlpha = 0.6;
+        x.textBaseline = 'middle';
         for (const z of zones || []) {
             const cx = (z.px + 42) * 10, cy = (23 - z.py) * 10;
-            x.fillText(z.label.toUpperCase(), cx, cy + 4);
+            const text = z.label.toUpperCase();
+            let size = 12;
+            x.font = `600 ${size}px Cinzel, Georgia, serif`;
+            const w = x.measureText(text).width;
+            if (w > 56) { size = Math.max(7, Math.floor(size * 56 / w)); x.font = `600 ${size}px Cinzel, Georgia, serif`; }
+            x.fillText(text, cx, cy);
         }
+        x.textBaseline = 'alphabetic';
         // Name along the near edge.
         x.globalAlpha = 0.5; x.font = '600 22px Cinzel, Georgia, serif';
         x.fillText((name || '').toUpperCase().split('').join(' '), W / 2, H - 22);
         x.globalAlpha = 1;
     };
+    let shown = null;
     draw(null);
     const tex = finish(c);
     tex.generateMipmaps = true;
+    // The first draw may have used a fallback font; redraw in Cinzel.
+    document.fonts?.ready.then(() => { draw(shown); tex.needsUpdate = true; onUpdate?.(); });
     if (image) {
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        img.onload = () => { try { draw(img); tex.needsUpdate = true; onUpdate?.(); } catch (_) { draw(null); } };
+        img.onload = () => { try { shown = img; draw(img); tex.needsUpdate = true; onUpdate?.(); } catch (_) { shown = null; draw(null); } };
+        img.onerror = () => { if (!isProxied(img.src)) img.src = proxied(image); };
         img.src = image;
     }
     return tex;

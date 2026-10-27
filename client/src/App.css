@@ -1315,6 +1315,7 @@ body:has(.modal-overlay:not(.dialog-overlay)) .dialog-overlay { background: rgba
 .oracle-text { white-space: pre-wrap; font-size: 0.95em; line-height: 1.5; margin: 12px 0; color: var(--text); font-family: 'EB Garamond', serif; }
 .pt { font-size: 1.2em; font-weight: 700; font-family: 'Cinzel', serif; color: var(--text); }
 .card-revealed h3 { text-align: center; margin-bottom: 14px; color: var(--accent); }
+.card-max-heading { font-family: Cinzel, serif; font-size: 0.74rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent, #d4af6f); margin-bottom: 6px; }
 
 /* ─── CONTEXT MENU ────────────────────────────────────────── */
 .context-menu { position: fixed; z-index: 3000; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px; padding: 4px 0; min-width: 180px; max-height: calc(100vh - 20px); overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,0.8); }

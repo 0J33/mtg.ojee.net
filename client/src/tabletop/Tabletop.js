@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import socket from '../socket';
 import TableView from './TableView';
 import HandDock from './HandDock';
@@ -51,6 +51,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     const [dropTarget, setDropTarget] = useState(null);
     const [dragging, setDragging] = useState(false);
     const [selectMode, setSelectMode] = useState(false);
+    const [pen, setPen] = useState(null); // null | { mode, color, size }
     const [fps, setFps] = useState(null);
     const compact = isTouch && Math.min(window.innerWidth, window.innerHeight) < 760;
 
@@ -129,6 +130,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     }, [selectedIds]);
 
     useEffect(() => { if (viewRef.current) viewRef.current.selectMode = selectMode; }, [selectMode]);
+    useEffect(() => { viewRef.current?.setPen(pen); }, [pen]);
 
     // Your saved mat follows you to every table.
     useEffect(() => {
@@ -316,6 +318,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 { label: 'Resolve (pop the stack)', onClick: () => socket.emit('stackPop') },
                 { label: 'Clear the stack', onClick: () => socket.emit('stackClear'), danger: true },
             ];
+        } else if (hit?.kind === 'pile' && sharedPileOf(hit.zone)) {
+            items = sharedPileMenu(sharedPileOf(hit.zone));
         } else if (hit?.kind === 'pile' && owner) {
             items = pileMenu(hit, owner);
         } else if (hit?.kind === 'mat' || hit?.kind === 'handFan') {
@@ -339,10 +343,26 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 { label: 'Create token...', onClick: () => A.openSearch('token') },
                 { label: 'Find any card...', onClick: () => A.openSearch('add') },
                 { label: 'Roll dice / flip coin...', onClick: A.openDice },
+                { label: 'New shared pile', onClick: () => socket.emit('createPile', {}) },
+                { label: 'Draw on the table  (P)', onClick: () => setPen({ mode: 'pen', color: me?.avatarColor || '#d4af6f', size: 0.5 }) },
                 { label: 'Untap all  (U)', onClick: A.untapAll },
             ];
         }
         if (items.length) setMenu({ x, y, items });
+    }
+
+    const sharedPileOf = (zone) => typeof zone === 'string' && zone.startsWith('pile:')
+        ? (stateRef.current.piles || []).find(p => p.id === zone.slice(5)) : null;
+
+    function sharedPileMenu(pile) {
+        const items = [
+            { label: `Open "${pile.name}" (${pile.count ?? pile.cards?.length ?? 0})`, onClick: () => setZoneOpen({ pileId: pile.id }) },
+            { label: 'Shuffle pile', onClick: () => { socket.emit('shufflePile', { pileId: pile.id }); sfx.play('shuffle'); } },
+            { label: 'Rename...', onClick: async () => { const n = await aRef.current.promptText?.('Pile name', pile.name); if (n) socket.emit('renamePile', { pileId: pile.id, name: n }); } },
+        ];
+        if (pile.createdBy === user.id) items.push({ label: pile.private ? 'Make public' : 'Make private', onClick: () => socket.emit('setPilePrivate', { pileId: pile.id, private: !pile.private }) });
+        items.push({ divider: true }, { label: 'Delete pile (cards back to owners)', danger: true, onClick: () => socket.emit('deletePile', { pileId: pile.id }) });
+        return items;
     }
 
     function pileMenu(hit, owner) {
@@ -364,9 +384,9 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 { divider: true },
                 { label: 'Mill 1', onClick: () => socket.emit('mill', { count: 1 }) },
                 { label: 'Mill X...', onClick: async () => { const n = await A.prompt('Mill how many?', '3'); if (n > 0) socket.emit('mill', { count: n }); } },
-                { label: 'Reveal top card', onClick: () => socket.emit('peekLibraryTop', { count: 1 }, (res) => {
-                    const top = res?.cards?.[0];
-                    if (top) socket.emit('revealCard', { instanceId: top.instanceId, targetPlayerIds: 'all' });
+                { label: 'Reveal top card', onClick: () => socket.emit('revealLibraryTop', {}, (res) => {
+                    if (res?.error) A.alert?.(res.error);
+                    else sfx.play('reveal');
                 }) },
                 { label: 'Exile top face-down', onClick: () => socket.emit('moveCard', { instanceId: '__top', fromZone: 'library', toZone: 'exile', faceDown: true }) },
             ];
@@ -381,6 +401,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     }
 
     function pileClick(hit, x, y) {
+        const shared = sharedPileOf(hit.zone);
+        if (shared) { setZoneOpen({ pileId: shared.id }); return; }
         const owner = stateRef.current.players.find(p => p.userId === hit.ownerId);
         if (!owner) return;
         if (hit.zone === 'library') {
@@ -415,6 +437,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             if (k === '`') { showFps.current = !showFps.current; setFps(showFps.current ? { ...v.engine.stats } : null); return; }
             if (k === 'f') v.keys.add('f');
             if (isSpectator) return;
+            if (k === 'p') { setPen(p => (p ? null : { mode: 'pen', color: meRef.current?.avatarColor || '#d4af6f', size: 0.5 })); return; }
+            if (k === 'escape') { setPen(null); return; }
             switch (k) {
                 case 't': case 'q': case 'e': act('tap'); break;
                 case 'f': act('flip'); break;
@@ -471,15 +495,14 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
         const card = hover.card || hover.hit?.card;
         if (!card || card.hiddenFace || card.hidden) return null;
         if (!card.name && !card.imageUri) return null;
-        const w = window.innerWidth, h = window.innerHeight;
-        const r = hover.rect;
-        let pos;
-        if (r) pos = { x: Math.min(w - 340, Math.max(8, r.left + r.width / 2 - 160)), y: h - r.top + 14, fromBottom: true };
-        // Table cards: preview docks to the screen edge away from the
-        // cursor, so it never covers what you're pointing at.
-        else pos = { x: hover.x < w * 0.55 ? w - 344 : 196, y: Math.max(64, h / 2 - 250) };
+        // Hand cards: above the card. Table cards: beside the card itself.
+        let anchor = hover.rect ? { left: hover.rect.left, right: hover.rect.right, top: hover.rect.top, bottom: hover.rect.bottom, above: true } : null;
+        if (!anchor) {
+            const obj = hover.hit?.obj || hover.hit?.pile?.top;
+            anchor = viewRef.current?.screenRect(obj) || { left: hover.x, right: hover.x, top: hover.y, bottom: hover.y };
+        }
         // Your own face-down cards: you may look.
-        return { card: { ...card, faceDown: false }, pos };
+        return { card: { ...card, faceDown: false }, anchor };
     }, [hover, isTouch, dragging]);
 
     // ─── seats strip / nameplates ─────────────────────────────────────
@@ -613,6 +636,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                             </>
                         )}
                         {!isSpectator && <button onClick={() => { setMoreOpen(false); setMatOpen(true); }}>Mat &amp; sleeves</button>}
+                        {!isSpectator && <button onClick={() => { setMoreOpen(false); setPen({ mode: 'pen', color: me?.avatarColor || '#d4af6f', size: 0.5 }); }}>Draw on the table (P)</button>}
+                        {!isSpectator && <button onClick={() => { setMoreOpen(false); socket.emit('createPile', {}); }}>New shared pile</button>}
                         {a.hasBracket && <button onClick={() => { setMoreOpen(false); a.openBracket(); }}>Tournament bracket</button>}
                         <button onClick={() => { setMoreOpen(false); viewRef.current?.goOverview(); }}>Whole table view</button>
                         <button onClick={() => { setMoreOpen(false); a.openSettings(); }}>Game settings</button>
@@ -676,6 +701,19 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 </button>
             )}
 
+            {pen && (
+                <div className="tt-pen tt-glass">
+                    {PEN_COLORS.map(c => (
+                        <button key={c} className={`tt-pen-color ${pen.mode === 'pen' && pen.color === c ? 'on' : ''}`} style={{ background: c }}
+                            onClick={() => setPen({ mode: 'pen', color: c, size: pen.size })} title="Pen" />
+                    ))}
+                    <button className={`tt-btn ${pen.size > 0.6 ? 'on' : ''}`} onClick={() => setPen({ ...pen, mode: 'pen', size: pen.size > 0.6 ? 0.5 : 1.2 })} title="Thin / thick">{pen.size > 0.6 ? 'Thick' : 'Thin'}</button>
+                    <button className={`tt-btn ${pen.mode === 'erase' ? 'primary' : ''}`} onClick={() => setPen({ ...pen, mode: pen.mode === 'erase' ? 'pen' : 'erase' })}>Eraser</button>
+                    <button className="tt-btn" onClick={() => socket.emit('clearDrawings', { mine: true })}>Clear mine</button>
+                    <button className="tt-btn primary" onClick={() => setPen(null)}>Done</button>
+                </div>
+            )}
+
             {pending && (
                 <div className="tt-pending">
                     {pending.message || 'Pick a target'} <button className="tt-btn" onClick={() => a.startPending(null)}>Cancel</button>
@@ -688,10 +726,26 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
 
             {fps && <div className="tt-fps">{fps.fps} fps · {fps.drawCalls} draws</div>}
 
-            {preview && <CardHoverPreview card={preview.card} pos={preview.pos} />}
+            {preview && <PlacedPreview card={preview.card} anchor={preview.anchor} />}
             {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items.filter(i => !i.disabled || i.label)} onClose={() => setMenu(null)} />}
 
-            {zoneOpen && (() => {
+            {zoneOpen && zoneOpen.pileId && (() => {
+                const pile = (gameState.piles || []).find(p => p.id === zoneOpen.pileId);
+                if (!pile) return null;
+                return (
+                    <ZoneBrowser
+                        title={`Shared pile · ${pile.name}${pile.private ? ' (private)' : ''}`}
+                        cards={pile.cards || []}
+                        onClose={() => setZoneOpen(null)}
+                        onCard={(card, x, y) => {
+                            if (isSpectator || !me) { a.maximize(card); return; }
+                            setMenu({ x, y, items: cardMenuItems(card, `pile:${pile.id}`, me) });
+                        }}
+                        onOpen={a.maximize}
+                    />
+                );
+            })()}
+            {zoneOpen && !zoneOpen.pileId && (() => {
                 const owner = players.find(p => p.userId === zoneOpen.ownerId);
                 const cards = owner?.zones?.[zoneOpen.zone] || [];
                 return (
@@ -712,6 +766,45 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             {matOpen && me && <MatModal mat={me.mat || {}} onClose={() => setMatOpen(false)} />}
         </div>
     );
+}
+
+// The hover preview, placed against the card it describes: to its right if
+// the whole thing (art + text panel) fits, else to its left, else wherever it
+// fits best; for hand cards, above. Measured after render because the text
+// panel's width depends on the card.
+function PlacedPreview({ card, anchor }) {
+    const first = { x: anchor.right + 14, y: anchor.top };
+    useLayoutEffect(() => {
+        const el = [...document.querySelectorAll('.card-zoom-wrapper')].pop();
+        if (!el) return;
+        const place = () => {
+        const r = el.getBoundingClientRect();
+        const W = window.innerWidth, H = window.innerHeight, gap = 14, pad = 8;
+        let x, y;
+        if (anchor.above) {
+            x = (anchor.left + anchor.right) / 2 - r.width / 2;
+            y = anchor.top - gap - r.height;
+            if (y < pad) y = pad;
+        } else {
+            const cy = (anchor.top + anchor.bottom) / 2;
+            y = cy - r.height / 2;
+            if (anchor.right + gap + r.width <= W - pad) x = anchor.right + gap;
+            else if (anchor.left - gap - r.width >= pad) x = anchor.left - gap - r.width;
+            else x = anchor.left + (anchor.right - anchor.left) / 2 > W / 2 ? pad : W - pad - r.width;
+        }
+        x = Math.max(pad, Math.min(W - pad - r.width, x));
+        y = Math.max(pad, Math.min(H - pad - r.height, y));
+        el.style.left = `${Math.round(x)}px`;
+        el.style.top = `${Math.round(y)}px`;
+        el.style.bottom = 'auto';
+        };
+        place();
+        // The art loads after the first layout; re-place when it grows.
+        const ro = new ResizeObserver(place);
+        ro.observe(el);
+        return () => ro.disconnect();
+    });
+    return <CardHoverPreview card={card} pos={first} />;
 }
 
 function dropLabel(t, players, meId) {
@@ -777,6 +870,7 @@ function HelpOverlay({ touch, onClose }) {
         ['Pile up · spread out', 'G · Shift+G'],
         ['Draw', 'D (Shift+D face-down) · double-click your library · drag it to your hand'],
         ['Untap all · end turn · undo', 'U · Ctrl+Enter · Ctrl+Z'],
+        ['Draw on the table', 'P (Esc to stop) — arrows, circles, notes everyone sees'],
         ['Everything else', 'Right-click a card, pile, name or the felt'],
     ];
     const tch = [
@@ -802,6 +896,8 @@ function HelpOverlay({ touch, onClose }) {
         </div>
     );
 }
+
+const PEN_COLORS = ['#d4af6f', '#e8e8e8', '#e06060', '#60a0e0', '#70c070', '#c080e0'];
 
 const SLEEVES = ['', '#7a1f24', '#1f3f7a', '#1f5a34', '#5a3a1a', '#4a2a6a', '#222222', '#c0c0c0', '#b8952f'];
 

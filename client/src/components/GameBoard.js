@@ -1119,6 +1119,8 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
         openMulliganBottom: () => setMulliganBottomOpen(true),
         leave: onLeave,
         toggle2d: toggleBoardMode,
+        alert: (msg) => dialog.alert(msg),
+        promptText: (msg, def) => dialog.prompt(msg, def),
         prompt: async (msg, def) => { const v = await dialog.prompt(msg, def); const n = parseInt(v, 10); return isNaN(n) ? 0 : n; },
         copyInvite: async () => {
             const code = roomCode || gameState.roomCode;
@@ -1796,8 +1798,12 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
             {revealedCard && (
                 <div className="modal-overlay">
                     <div className="card-revealed">
-                        <h3>{revealedCard.revealedBy} reveals:</h3>
-                        <CardMaximized card={revealedCard} onClose={onDismissReveal} />
+                        <CardMaximized
+                            card={revealedCard}
+                            onClose={onDismissReveal}
+                            readOnly
+                            heading={revealedCard.revealedBy === user.id ? 'You reveal' : `${gameState.players.find(p => p.userId === revealedCard.revealedBy)?.username || 'Someone'} reveals`}
+                        />
                     </div>
                 </div>
             )}

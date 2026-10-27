@@ -244,18 +244,25 @@ the demo has its own database (`~/.cache/mtg-tabletop/mongodata`), so real
 mtg.ojee.net accounts don't exist there: register fresh ones or use the
 fixture users.
 
-## status (2026-10-27)
+## status (2026-10-28)
 
-done and tested in a real (headless, software-gl) browser: table for 1–8
-seats, mats, piles, hand dock, drag from hand / library / piles, group drag,
-box select, tap / flip / counters / zone hotkeys, cascades and auto-placement,
-hover preview, card / pile / felt / nameplate menus (same items as 2d), zone
-browser, seat views, overview, live cursors and carried cards, face-down and
-hand redaction (checked from a second player's browser), 2d ↔ 3d switch,
-phone layout, mat & sleeve picker, same-origin demo through the tunnel.
-240 cards on an 8-seat table: ~356 draw calls, ~1.1 ms/frame in software gl.
+done and tested in a real browser (headless; software gl, plus the laptop's
+rtx 5060 for timing): table for 1–8 seats, mats, piles, hand dock, drag from
+hand / library / piles, group drag, box select, tap / flip / counters / zone
+hotkeys, cascades and auto-placement, hover preview beside the card (art +
+text panel always on screen), card / pile / felt / nameplate menus (same
+items as 2d), zone browser, seat views, overview, live cursors and carried
+cards, face-down and hand redaction (checked from a second player's
+browser), 2d ↔ 3d switch, phone layout, mat & sleeve picker, table drawings
+(`P`), shared piles in the middle of the table, image relay for art and mats
+on hosts without cors (`/api/img`, public addresses only), reveal top of
+library (to everyone, you included), cards handed to another player land in
+that player's rows, touch: pinch / twist / pan / drag / double-tap / tap a
+selected card to view.
 
-not yet: table scribbles (2d only), shared piles drawn on the table (the
-piles panel works), an image proxy for mat urls without cors, long-press
-preview on touch (menu → view instead), pinch/twist gestures driven by real
-touch hardware, a fps check on a real gpu.
+performance: 240 cards on 8 seats ≈ 356 draw calls, ~1.1 ms/frame in
+software gl; on the rtx 5060 at 1920×1080, 180 cards ≈ 0.3 ms/frame
+(p95 0.5 ms).
+
+not yet: a phone in the hand (touch was emulated), long-press-and-hold
+preview (tap a selected card instead).

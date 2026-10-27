@@ -354,3 +354,13 @@
 .tt-root.compact .tt-selectmode { bottom: 150px; }
 .tt-mode-on.compact-mode-touch .selection-bar { bottom: 104px; overflow-x: auto; flex-wrap: nowrap; }
 .tt-root.touch .tt-icon { min-width: 48px; min-height: 44px; }
+
+/* drawing toolbar */
+.tt-pen {
+    position: absolute; left: 50%; top: 66px; transform: translateX(-50%); z-index: 26;
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+}
+.tt-pen-color { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #111; cursor: pointer; box-shadow: 0 0 0 1px #3a3a3a; }
+.tt-pen-color.on { box-shadow: 0 0 0 2px var(--gold); }
+.tt-pen .tt-btn { padding: 7px 10px; }
+.tt-root.compact .tt-pen { top: auto; bottom: 150px; flex-wrap: wrap; justify-content: center; width: calc(100% - 24px); }

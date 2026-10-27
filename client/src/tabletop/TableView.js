@@ -8,8 +8,8 @@ import { cardBackTexture, matTexture } from './engine/textures';
 import CardObject from './CardObject';
 import PileObject from './PileObject';
 import {
-    CARD_H, MAT_W, MAT_D, ZONE_SLOTS, ZONE_LABELS,
-    tableLayout, matToWorld, worldToMat, seatAt,
+    CARD_W, CARD_H, MAT_W, MAT_D, ZONE_SLOTS, ZONE_LABELS,
+    tableLayout, matToWorld, worldToMat, seatAt, inBattlefield,
 } from './layout';
 
 // The magic table: turns gameState into a scene, and pointer input into
@@ -47,6 +47,11 @@ export default class TableView {
         this.engine.scene.add(this.matLayer);
         this.cursorLayer = new THREE.Group();
         this.engine.scene.add(this.cursorLayer);
+        this.drawLayer = new THREE.Group();
+        this.engine.scene.add(this.drawLayer);
+        this.strokes = new Map();      // strokeId -> mesh (table drawings)
+        this.erasedStrokes = new Set();
+        this.pen = null;               // { mode: 'pen' | 'erase', color, size }
 
         this.cards = new Map();        // instanceId -> CardObject (battlefield + stack)
         this.piles = new Map();        // `${userId}:${zone}` -> PileObject
@@ -76,6 +81,10 @@ export default class TableView {
         this._liveTimer = 0;
         this._onLive = (msg) => this._remoteLive(msg);
         socket.on('tableLive', this._onLive);
+        this._onStroke = (st) => { if (st?.space === 'table') { this._addStroke(st); this.engine.invalidate(); } };
+        this._onErased = ({ strokeIds } = {}) => { (strokeIds || []).forEach(id => this._removeStroke(id, true)); this.engine.invalidate(); };
+        socket.on('newStroke', this._onStroke);
+        socket.on('erasedStrokes', this._onErased);
     }
 
     // ─── state sync ────────────────────────────────────────────────────
@@ -111,6 +120,8 @@ export default class TableView {
             this._syncBattlefield(p, seat, backs.get(p.userId), seen);
         });
         this._syncStack(state.stack || [], seen);
+        this._syncSharedPiles(state.piles || []);
+        this._syncStrokes(state.drawings || []);
 
         for (const [id, obj] of this.cards) {
             if (!seen.has(id)) {
@@ -300,6 +311,124 @@ export default class TableView {
             obj.setGoal({ x: off.x, z: off.z + 0, y: 1 + i * 0.5, yaw: theta, flip: 0, scale: 1.25 });
             obj.stackEntry = entry;
         });
+    }
+
+    // Shared piles sit on a ring in the middle of the table, the same spot
+    // for everyone.
+    _syncSharedPiles(piles) {
+        const n = piles.length;
+        const ring = Math.max(15, this.layout.apothem * 0.55);
+        piles.forEach((pile, i) => {
+            const key = `shared:${pile.id}`;
+            let obj = this.piles.get(key);
+            if (!obj) { obj = new PileObject(this, key); this.piles.set(key, obj); }
+            obj.alive = true;
+            obj.ownerId = pile.createdBy;
+            obj.zone = `pile:${pile.id}`;
+            obj.shared = pile;
+            obj.cardsData = pile.cards || [];
+            const a = Math.PI / 4 + i * (2 * Math.PI / Math.max(4, n));
+            const x = Math.sin(a) * ring, z = Math.cos(a) * ring;
+            const cards = pile.cards || [];
+            const last = cards[cards.length - 1];
+            const top = last ? { ...last, tapped: false } : null;
+            obj.set({ top, count: pile.count ?? cards.length, x, z, yaw: Math.atan2(x, z), backTex: this.backs?.get(pile.createdBy) || cardBackTexture(null), owner: pile.createdBy });
+        });
+    }
+
+    // ─── table drawings ───────────────────────────────────────────────
+
+    _syncStrokes(drawings) {
+        const want = new Set();
+        for (const st of drawings) {
+            if (st.space !== 'table' || this.erasedStrokes.has(st.strokeId)) continue;
+            want.add(st.strokeId);
+            if (!this.strokes.has(st.strokeId)) this._addStroke(st);
+        }
+        const now = performance.now();
+        for (const [id, mesh] of this.strokes) {
+            if (!want.has(id) && !(mesh.userData.localUntil > now)) this._removeStroke(id);
+        }
+    }
+
+    _addStroke(st, { local = false } = {}) {
+        if (this.strokes.has(st.strokeId)) this._removeStroke(st.strokeId);
+        const mesh = ribbon(st.points, st.size || 0.5, st.color || '#d4af6f');
+        if (!mesh) return;
+        mesh.userData = { stroke: st, localUntil: local ? performance.now() + 4000 : 0 };
+        this.drawLayer.add(mesh);
+        this.strokes.set(st.strokeId, mesh);
+    }
+
+    _removeStroke(id, remember = false) {
+        const m = this.strokes.get(id);
+        if (remember) this.erasedStrokes.add(id);
+        if (!m) return;
+        this.drawLayer.remove(m);
+        m.geometry.dispose();
+        m.material.dispose();
+        this.strokes.delete(id);
+    }
+
+    setPen(pen) {
+        this.pen = pen;
+        this.engine.renderer.domElement.style.cursor = pen ? (pen.mode === 'erase' ? 'cell' : 'crosshair') : '';
+    }
+
+    _drawStart(e) {
+        const pt = this.tablePoint(e.clientX, e.clientY, 0.14);
+        if (!pt) return;
+        if (this.pen.mode === 'erase') {
+            this.gesture = { kind: 'erase', ids: new Set() };
+            this._eraseAt(pt);
+            return;
+        }
+        this.gesture = { kind: 'draw', points: [pt], preview: null };
+    }
+
+    _drawMove(e) {
+        const g = this.gesture;
+        const pt = this.tablePoint(e.clientX, e.clientY, 0.14);
+        if (!pt) return;
+        if (g.kind === 'erase') { this._eraseAt(pt); return; }
+        const last = g.points[g.points.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.z - last.z) < 0.35 || g.points.length > 1900) return;
+        g.points.push(pt);
+        if (g.preview) { this.drawLayer.remove(g.preview); g.preview.geometry.dispose(); g.preview.material.dispose(); }
+        g.preview = ribbon(g.points, this.pen.size, this.pen.color);
+        if (g.preview) this.drawLayer.add(g.preview);
+        this.engine.invalidate();
+    }
+
+    _eraseAt(pt) {
+        const g = this.gesture;
+        for (const [id, mesh] of this.strokes) {
+            const pts = mesh.userData.stroke?.points || [];
+            if (pts.some(p => Math.hypot(p.x - pt.x, p.z - pt.z) < 1.6)) {
+                g.ids.add(id);
+                this._removeStroke(id, true);
+            }
+        }
+        this.engine.invalidate();
+    }
+
+    _drawEnd() {
+        const g = this.gesture;
+        this.gesture = null;
+        if (g.kind === 'erase') {
+            if (g.ids.size) this.socket.emit('eraseStrokes', { strokeIds: [...g.ids] });
+            return;
+        }
+        if (g.preview) { this.drawLayer.remove(g.preview); g.preview.geometry.dispose(); g.preview.material.dispose(); }
+        // A click without a drag leaves a dot.
+        if (g.points.length === 1) g.points.push({ x: g.points[0].x + 0.2, z: g.points[0].z });
+        const stroke = {
+            strokeId: (window.crypto?.randomUUID?.() || `s${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`),
+            points: g.points, color: this.pen.color, size: this.pen.size, space: 'table',
+        };
+        this._addStroke(stroke, { local: true });
+        this.socket.emit('drawStroke', stroke);
+        this.engine.invalidate();
     }
 
     // ─── camera presets ───────────────────────────────────────────────
@@ -516,6 +645,7 @@ export default class TableView {
         if (e.button === 2) { this.gesture = { kind: 'rmb', hit, sx: e.clientX, sy: e.clientY, moved: false }; return; }
         if (e.button === 1) { e.preventDefault(); this.gesture = { kind: 'pan' }; return; }
         if (e.button !== 0) return;
+        if (this.pen) { this._drawStart(e); return; }
         this._primaryDown(e, hit, { additive: e.shiftKey || e.ctrlKey || e.metaKey });
     }
 
@@ -556,6 +686,7 @@ export default class TableView {
         }
         const dx = prev ? e.clientX - prev.x : 0, dy = prev ? e.clientY - prev.y : 0;
         const far = Math.hypot(e.clientX - (g.sx ?? e.clientX), e.clientY - (g.sy ?? e.clientY)) > DRAG_PX;
+        if (g.kind === 'draw' || g.kind === 'erase') { this._drawMove(e); return; }
         if (g.kind === 'rmb') {
             if (far) g.moved = true;
             if (g.moved) { this.rig.orbit(-dx * 0.0055, dy * 0.004); this.engine.invalidate(); }
@@ -584,6 +715,7 @@ export default class TableView {
         this.gesture = null;
         if (this.drag) { this._endDrag(e); return; }
         if (!g) return;
+        if (g.kind === 'draw' || g.kind === 'erase') { this.gesture = g; this._drawEnd(); return; }
         if (g.kind === 'rmb' && !g.moved) {
             const hit = this.pick(e.clientX, e.clientY);
             if (hit.kind === 'card' && hit.zone === 'battlefield' && !this.selection.has(hit.id)) this.setSelection([hit.id]);
@@ -647,9 +779,11 @@ export default class TableView {
             // Second finger: whatever one-finger thing was starting becomes a
             // camera gesture.
             if (this.drag) this._cancelDrag();
+            if (this.gesture?.preview) { this.drawLayer.remove(this.gesture.preview); this.gesture.preview = null; }
             this.gesture = { kind: 'touch2', ...this._twoFinger() };
             return;
         }
+        if (this.pen) { this._drawStart(e); return; }
         const hit = this.pick(e.clientX, e.clientY);
         this._primaryDown(e, hit, { additive: hit.kind === 'card' });
         const g = this.gesture;
@@ -673,6 +807,7 @@ export default class TableView {
     _touchMove(e, prev) {
         const g = this.gesture;
         if (!g) return;
+        if (g.kind === 'draw' || g.kind === 'erase') { this._drawMove(e); return; }
         if (g.kind === 'touch2' && this.pointers.size >= 2) {
             const now = this._twoFinger();
             const pt = this.tablePoint(now.mid.x, now.mid.y);
@@ -709,6 +844,7 @@ export default class TableView {
             return;
         }
         if (this.pointers.size > 0) return;
+        if (g && (g.kind === 'draw' || g.kind === 'erase')) { this._drawEnd(); return; }
         this.gesture = null;
         if (this.drag) { this._endDrag(e); return; }
         if (!g) return;
@@ -719,11 +855,23 @@ export default class TableView {
             const last = this._lastTap;
             this._lastTap = { id: g.hit.id, t: now };
             if (last && last.id === g.hit.id && now - last.t < 320) {
+                clearTimeout(this._openTimer);
                 this.cb.onAction?.('tap', [g.hit.id]);
                 this._lastTap = null;
                 return;
             }
-            if (g.wasSelected) { const next = new Set(this.selection); next.delete(g.hit.id); this.setSelection([...next]); }
+            if (g.wasSelected) {
+                // Tapping your one selected card again opens it large (the
+                // touch stand-in for hover preview); with several selected it
+                // drops out of the selection.
+                if (this.selection.size === 1 && !g.hit.card?.hiddenFace) {
+                    const card = g.hit.card;
+                    clearTimeout(this._openTimer);
+                    this._openTimer = setTimeout(() => this.cb.onOpenCard?.(card), 330);
+                    return;
+                }
+                const next = new Set(this.selection); next.delete(g.hit.id); this.setSelection([...next]);
+            }
         } else if (g.kind === 'pilePress') {
             this.cb.onPileClick?.(g.hit, e.clientX, e.clientY);
         } else if (g.kind === 'stackPress') {
@@ -957,6 +1105,9 @@ export default class TableView {
                 }
                 if (!byTarget.has(dest)) byTarget.set(dest, []);
                 byTarget.get(dest).push({ instanceId: it.id, px: m.px, py: m.py });
+                // Given away outside their battlefield: the server finds it a
+                // spot in their rows, so don't pin it where it was dropped.
+                if (dest !== it.ownerId && !inBattlefield(m.px, m.py)) continue;
                 const w = matToWorld(seat, m.px, m.py);
                 this.overrides.set(it.id, { x: w.x, z: w.z, yaw: cardYaw(seat.theta, it.obj.data || {}), until: performance.now() + 2000 });
                 it.obj.setGoal({ x: w.x, z: w.z, y: BASE_Y + 1, yaw: cardYaw(seat.theta, it.obj.data || {}) });
@@ -979,7 +1130,8 @@ export default class TableView {
             });
             // Hand the ghost over to the real card when it appears.
             const ghost = this.ghosts.get('drag');
-            if (ghost && d.items[0].id !== '__top') {
+            const pinned = ownerId === this.meId || inBattlefield(m.px, m.py);
+            if (ghost && d.items[0].id !== '__top' && pinned) {
                 this.ghosts.delete('drag');
                 const w = matToWorld(seat, m.px, m.py);
                 ghost.setGoal({ x: w.x, z: w.z, y: BASE_Y + 0.8, yaw: seat.theta });
@@ -1123,6 +1275,27 @@ export default class TableView {
         return out;
     }
 
+    // Screen-space bounding box of a card object (all four corners
+    // projected), for placing the hover preview beside it.
+    screenRect(obj) {
+        if (!obj?.pivot) return null;
+        const c = obj.cur, p = obj.pivot.position;
+        const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+        const hw = (CARD_W / 2) * c.scale, hh = (CARD_H / 2) * c.scale;
+        const v = new THREE.Vector3();
+        const pt = {};
+        const host = this.engine.renderer.domElement.getBoundingClientRect();
+        let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity, any = false;
+        for (const [lx, lz] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+            v.set(p.x + cy * lx + sy * lz, p.y, p.z - sy * lx + cy * lz);
+            this.engine.project(v, pt);
+            if (!pt.visible) continue;
+            any = true;
+            l = Math.min(l, pt.x); r = Math.max(r, pt.x); t = Math.min(t, pt.y); b = Math.max(b, pt.y);
+        }
+        return any ? { left: l + host.left, right: r + host.left, top: t + host.top, bottom: b + host.top } : null;
+    }
+
     projectCard(id) {
         const c = this.cards.get(id);
         if (!c) return null;
@@ -1140,6 +1313,8 @@ export default class TableView {
         el.removeEventListener('dblclick', this._onDbl);
         el.removeEventListener('pointerleave', this._onLeave);
         this.socket.off('tableLive', this._onLive);
+        this.socket.off('newStroke', this._onStroke);
+        this.socket.off('erasedStrokes', this._onErased);
         clearTimeout(this._longPress);
         for (const c of this.cards.values()) c.dispose();
         for (const p of this.piles.values()) p.dispose();
@@ -1163,4 +1338,29 @@ function makeCursor(color) {
     ring.renderOrder = dot.renderOrder = 9;
     g.add(ring, dot);
     return g;
+}
+
+// A flat strip along a polyline on the felt: one draw call per stroke,
+// width in cm, no line-width limits.
+function ribbon(points, width, color) {
+    if (!points || points.length < 2) return null;
+    const n = points.length;
+    const pos = new Float32Array(n * 2 * 3);
+    const idx = [];
+    const hw = width / 2;
+    for (let i = 0; i < n; i++) {
+        const a = points[Math.max(0, i - 1)], b = points[Math.min(n - 1, i + 1)];
+        let dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.hypot(dx, dz) || 1;
+        dx /= len; dz /= len;
+        const p = points[i];
+        pos.set([p.x - dz * hw, 0.135, p.z + dx * hw, p.x + dz * hw, 0.135, p.z - dx * hw], i * 6);
+        if (i < n - 1) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }));
+    mesh.renderOrder = 1;
+    return mesh;
 }

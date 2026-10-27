@@ -23,13 +23,15 @@ mongo_up() { (echo > /dev/tcp/127.0.0.1/$MPORT) 2>/dev/null; }
 server_up() { curl -s --max-time 3 "http://127.0.0.1:$PORT/api/health" | grep -q ok; }
 
 start_mongo() {
-    mongod --dbpath "$STATE/mongodata" --port $MPORT --bind_ip 127.0.0.1 --fork --logpath "$STATE/logs/mongod.log" >/dev/null
+    # Children must not inherit the lock fd (9), or they keep "the demo is
+    # running" true after the watchdog dies.
+    mongod --dbpath "$STATE/mongodata" --port $MPORT --bind_ip 127.0.0.1 --fork --logpath "$STATE/logs/mongod.log" >/dev/null 9>&-
 }
 start_server() {
     local holder; holder=$(ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2)
     [ -n "${holder:-}" ] && kill "$holder" 2>/dev/null && sleep 1
     ( cd "$DIR/server" && SERVE_CLIENT=1 PORT=$PORT MONGODB_URI="mongodb://127.0.0.1:$MPORT/mtg-tabletop" \
-        CLIENT_URL="http://localhost:$PORT" setsid nohup node index.js >> "$STATE/logs/server.log" 2>&1 & )
+        CLIENT_URL="http://localhost:$PORT,http://localhost:3003" setsid nohup node index.js >> "$STATE/logs/server.log" 2>&1 9>&- & )
     for _ in $(seq 1 20); do server_up && return 0; sleep 0.5; done
     echo "[demo] server did not come up — see $STATE/logs/server.log"
 }
@@ -43,7 +45,7 @@ start_tunnel() {
     : > "$STATE/logs/tunnel.log"
     # http2 over IPv4: QUIC/UDP has been flaky on this network.
     setsid nohup "$CF" tunnel --no-autoupdate --protocol http2 --edge-ip-version 4 --url "http://localhost:$PORT" \
-        > "$STATE/logs/tunnel.log" 2>&1 &
+        > "$STATE/logs/tunnel.log" 2>&1 9>&- &
     echo $! > "$STATE/tunnel.pid"
     for _ in $(seq 1 40); do
         local url; url=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$STATE/logs/tunnel.log" | head -1)
@@ -61,7 +63,7 @@ start_tunnel() {
 }
 
 mongo_up || start_mongo
-server_up || start_server
+start_server   # always: picks up server code changes
 tunnel_up || start_tunnel
 fails=0
 while true; do

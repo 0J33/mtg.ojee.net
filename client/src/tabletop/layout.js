@@ -87,6 +87,12 @@ export function onMat(p, pad = 2) {
     return Math.abs(p.px) <= MAT_W / 2 + pad && Math.abs(p.py) <= MAT_D / 2 + pad;
 }
 
+// Inside the battlefield area (not the pile columns or off the mat)?
+// Mirrors server/socket/tableLayout.js.
+export function inBattlefield(px, py) {
+    return Math.abs(px) <= BF_X + 3 && Math.abs(py) <= BF_Y + 2;
+}
+
 // Which seat's mat contains this world point (or null).
 export function seatAt(layout, x, z, pad = 2) {
     for (const seat of layout.seats) {

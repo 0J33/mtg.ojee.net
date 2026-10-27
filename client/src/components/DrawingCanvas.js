@@ -57,7 +57,8 @@ export default function DrawingCanvas({ drawings, enabled, onToggle, hideToggle,
         const serverIds = new Set((drawings || []).map(d => d.strokeId));
         const localOnly = localStrokesRef.current.filter(s => !serverIds.has(s.strokeId));
         const erased = localErasedRef.current;
-        return [...(drawings || []), ...localOnly].filter(s => !erased.has(s.strokeId));
+        // Strokes drawn on the 3d table live in table space, not on this canvas.
+        return [...(drawings || []), ...localOnly].filter(s => !erased.has(s.strokeId) && s.space !== 'table');
     }, [drawings]);
 
     // Once server confirms our local stroke, drop it from local cache. Also

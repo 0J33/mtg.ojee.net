@@ -10,7 +10,7 @@ import { hasRealBack } from '../cardFaces';
 
 const CARD_BACK = 'https://backs.scryfall.io/large/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg';
 
-export default function CardMaximized({ card, onClose, onClickCard, onAddNote, onAddCounter, allPlayers, userId, currentZone, readOnly, isOwner, attachedToName, attachments, loadedDeckId }) {
+export default function CardMaximized({ card, onClose, onClickCard, onAddNote, onAddCounter, allPlayers, userId, currentZone, readOnly, isOwner, attachedToName, attachments, loadedDeckId, heading }) {
     useEscapeKey(onClose);
     const [hoverThumb, setHoverThumb] = useState(null); // { url, x, y }
     const [showRevealMenu, setShowRevealMenu] = useState(false);
@@ -160,6 +160,7 @@ export default function CardMaximized({ card, onClose, onClickCard, onAddNote, o
                     )}
                 </div>
                 <div className="card-max-info">
+                    {heading && <div className="card-max-heading">{heading}</div>}
                     <h3>{card.name}</h3>
                     {card.isCustom && (
                         <p className="custom-author-line">
