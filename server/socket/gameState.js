@@ -406,6 +406,9 @@ function getRoomStateForPlayer(room, userId, opts = {}) {
         gameStartedAt: room.gameStartedAt || null,
         turnStartedAt: room.turnStartedAt || null,
         cumulativeTurnTime: room.cumulativeTurnTime || {},
+        // The server's clock, so clients time things against it rather than
+        // their own (which may be seconds off).
+        serverNow: Date.now(),
         mulliganPhase: !!room.mulliganPhase,
         drawings: room.drawings,
         // Strip socketId from spectator list before sending to clients

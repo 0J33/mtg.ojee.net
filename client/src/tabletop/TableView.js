@@ -369,7 +369,7 @@ export default class TableView {
                 } else if (fresh) {
                     // Someone just played this from their hand: grow it out
                     // of the card back they were carrying.
-                    const g = this._takeLingeringGhost(goal.x, goal.z);
+                    const g = this._takeGhostFor(p.userId, goal.x, goal.z);
                     if (g) { obj.setGoal({ ...g.cur, flip: goal.flip }); g.dispose(); }
                 }
                 obj.setGoal(goal);
@@ -1431,7 +1431,7 @@ export default class TableView {
     // What a remote player is carrying, frame by frame.
     _remoteCarry(uid, r, drag, now) {
         const holding = new Set();
-        const backs = [];
+        let backs = [];
         for (const d of drag) {
             const c = d.id ? this.cards.get(d.id) : null;
             if (c && c.zone === 'battlefield') {
@@ -1454,6 +1454,12 @@ export default class TableView {
             this._refreshGlows();
         }
         r.held = holding;
+        // A real card already took this drag's place: show no back until
+        // the drag (as played back) is over.
+        if (r.suppressBacks) {
+            if (!drag.length) r.suppressBacks = false;
+            backs = [];
+        }
         // Card backs for cards from hidden zones.
         while (r.ghosts.length > backs.length) {
             const g = r.ghosts.pop();
@@ -1476,13 +1482,23 @@ export default class TableView {
         });
     }
 
-    _takeLingeringGhost(x, z) {
-        let best = -1, bestD = 30;
+    // The card back a player is (or was just) carrying, for the real card
+    // that just landed to take over — so the back never lingers beside it.
+    // The state often arrives before playback has finished the drag; then
+    // the back is still "in hand", and the rest of that drag shows nothing.
+    _takeGhostFor(ownerId, x, z) {
+        let best = -1, bestD = 40;
         (this.lingering || []).forEach((g, i) => {
             const d = Math.hypot(g.cur.x - x, g.cur.z - z);
             if (d < bestD) { bestD = d; best = i; }
         });
-        return best >= 0 ? this.lingering.splice(best, 1)[0] : null;
+        if (best >= 0) return this.lingering.splice(best, 1)[0];
+        const r = this.remote.get(ownerId);
+        if (r?.ghosts.length) {
+            r.suppressBacks = true;
+            return r.ghosts.pop();
+        }
+        return null;
     }
 
     // For the DOM layer: remote cursors' screen positions.

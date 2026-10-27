@@ -109,6 +109,23 @@ function topZIndex(room) {
     return m;
 }
 
+// Turn clock. Turns are credited in whole seconds and the leftover
+// fraction carries into the next turn (turnStartedAt moves forward by the
+// credit, not to "now"). So the game clock always equals the sum of every
+// player's turn time plus the current turn, to the second, on every screen.
+function settleTurnClock(room) {
+    const now = Date.now();
+    const current = room.players[room.turnIndex];
+    if (!room.cumulativeTurnTime) room.cumulativeTurnTime = {};
+    if (current && room.turnStartedAt && room.gameStartedAt) {
+        const credit = Math.max(0, Math.floor((now - room.turnStartedAt) / 1000) * 1000);
+        room.cumulativeTurnTime[current.userId] = (room.cumulativeTurnTime[current.userId] || 0) + credit;
+        room.turnStartedAt += credit;
+    } else {
+        room.turnStartedAt = now;
+    }
+}
+
 // Clamp a user-supplied value to a sane range. Supports the "∞" sentinel so
 // combo players can express an effectively-infinite resource without triggering
 // JSON serialization issues. Negative values are allowed because life totals
@@ -2101,13 +2118,8 @@ module.exports = function registerSocketHandlers(io) {
         function advanceTurn(room, io, actorUserId, { auto }) {
             const endingPlayer = room.players[room.turnIndex];
 
-            // Accumulate the ending player's turn time before advancing.
-            if (endingPlayer && room.turnStartedAt) {
-                const elapsed = Date.now() - room.turnStartedAt;
-                if (!room.cumulativeTurnTime) room.cumulativeTurnTime = {};
-                room.cumulativeTurnTime[endingPlayer.userId] = (room.cumulativeTurnTime[endingPlayer.userId] || 0) + elapsed;
-            }
-            room.turnStartedAt = Date.now();
+            // Credit the ending player's turn time before advancing.
+            settleTurnClock(room);
 
             // Run end-of-turn cleanup before we advance: damage clears,
             // temporary control changes revert, attacking markers wipe.
@@ -2298,7 +2310,11 @@ module.exports = function registerSocketHandlers(io) {
                     const winnerIdx = room.players.findIndex(p => p.userId === winner.userId);
                     room.mulliganPhase = false;
                     room.turnIndex = winnerIdx;
-                    room.turnStartedAt = Date.now(); // first turn begins now
+                    // The game clock starts with the first turn: mulligans
+                    // aren't anyone's turn, so they aren't game time either.
+                    room.gameStartedAt = Date.now();
+                    room.turnStartedAt = room.gameStartedAt;
+                    room.cumulativeTurnTime = {};
                     addAndBroadcastAction(io, room, currentUserId, 'firstPlayerRoll', {
                         rolls: eligiblePlayers.map(p => `${p.username}:${p.firstPlayerRoll}`).join(', '),
                         winner: winner.username,
@@ -2370,6 +2386,7 @@ module.exports = function registerSocketHandlers(io) {
         socket.on('setTurnIndex', ({ index }, callback) => {
             const room = getRoom(currentRoom);
             if (!room) return callback?.({ error: 'Not in a room' });
+            settleTurnClock(room); // the time so far belongs to whoever had the turn
             room.turnIndex = index;
             broadcastRoomState(io, room);
             callback?.({ success: true });
@@ -2628,8 +2645,9 @@ module.exports = function registerSocketHandlers(io) {
             }
 
             room.started = true;
-            room.gameStartedAt = Date.now();
-            room.turnStartedAt = Date.now();
+            // Clocks start when the first turn does (after mulligans).
+            room.gameStartedAt = null;
+            room.turnStartedAt = null;
             room.cumulativeTurnTime = {};
             room.winnerUserId = null; // clear any previous victor for rematches
             // Enter the mulligan phase: everyone has their 7, can mulligan

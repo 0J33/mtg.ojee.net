@@ -915,53 +915,35 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
     // 3 draws 5 → blocked. Allow up to 3 mulligans total.
     const canMulligan = !gameStarted || inMulliganPhase || myMulliganCount < 3;
 
-    // ─── Timers — read server-authoritative timestamps, tick locally ──
-    // Server stores gameStartedAt, turnStartedAt, cumulativeTurnTime.
-    // Client computes elapsed = now - timestamp every second for display.
-    // Falls back to client-local timestamps if server hasn't sent them yet
-    // (e.g. server hasn't been restarted with the timer code).
-    const serverGameStart = gameState?.gameStartedAt;
-    const serverTurnStart = gameState?.turnStartedAt;
-    const serverCumulative = gameState?.cumulativeTurnTime || {};
-    const [gameStartFallback] = useState(() => Date.now());
-    const [turnStartFallback, setTurnStartFallback] = useState(() => Date.now());
-    const prevTurnIndexRef = useRef(gameState?.turnIndex);
-    const [fallbackCumulative, setFallbackCumulative] = useState({});
-
-    const effectiveGameStart = serverGameStart || gameStartFallback;
-    const effectiveTurnStart = serverTurnStart || turnStartFallback;
-    const cumulativeTurnTime = Object.keys(serverCumulative).length > 0 ? serverCumulative : fallbackCumulative;
-
-    const [gameElapsed, setGameElapsed] = useState(0);
-    const [turnElapsed, setTurnElapsed] = useState(0);
-
+    // ─── Timers ─────────────────────────────────────────────────────
+    // Everything is timed on the server's clock (offset learned from
+    // serverNow in each state) and read from one shared `now` per tick, so
+    // nothing drifts against anything else. The server credits turns in
+    // whole seconds, so game time = every player's turn time + this turn,
+    // to the second. The clocks start with the first turn (not mulligans).
+    const clockOffsetRef = useRef(0);
     useEffect(() => {
-        if (!gameStarted) return;
-        const timer = setInterval(() => {
-            setGameElapsed(Date.now() - effectiveGameStart);
-            setTurnElapsed(Date.now() - effectiveTurnStart);
-        }, 1000);
-        return () => clearInterval(timer);
-    }, [gameStarted, effectiveGameStart, effectiveTurnStart]);
-
-    // Fallback: track turn changes client-side if server doesn't have timers
+        if (gameState?.serverNow) clockOffsetRef.current = gameState.serverNow - Date.now();
+    }, [gameState?.serverNow]);
+    const gameStartAt = gameState?.gameStartedAt || null;
+    const turnStartAt = gameState?.turnStartedAt || null;
+    const cumulativeTurnTime = gameState?.cumulativeTurnTime || {};
+    const [clockNow, setClockNow] = useState(() => Date.now());
     useEffect(() => {
-        if (!gameStarted || serverTurnStart) return; // server handles it
-        const currentIdx = gameState?.turnIndex;
-        if (currentIdx !== prevTurnIndexRef.current) {
-            const prevPlayer = gameState?.players?.[prevTurnIndexRef.current];
-            if (prevPlayer) {
-                const elapsed = Date.now() - turnStartFallback;
-                setFallbackCumulative(prev => ({
-                    ...prev,
-                    [prevPlayer.userId]: (prev[prevPlayer.userId] || 0) + elapsed,
-                }));
-            }
-            setTurnStartFallback(Date.now());
-            setTurnElapsed(0);
-            prevTurnIndexRef.current = currentIdx;
-        }
-    }, [gameState?.turnIndex, gameStarted, serverTurnStart, turnStartFallback]);
+        if (!gameStarted || !gameStartAt) return;
+        let timer;
+        const tick = () => {
+            const now = Date.now() + clockOffsetRef.current;
+            setClockNow(now);
+            // Wake exactly on the next whole second of game time, so every
+            // timer on screen changes together.
+            timer = setTimeout(tick, 1000 - ((now - gameStartAt) % 1000) + 5);
+        };
+        tick();
+        return () => clearTimeout(timer);
+    }, [gameStarted, gameStartAt, turnStartAt]);
+    const gameElapsed = gameStartAt ? Math.max(0, clockNow - gameStartAt) : 0;
+    const turnElapsed = turnStartAt ? Math.max(0, clockNow - turnStartAt) : 0;
 
     const handleRollForFirstPlayer = () => {
         socket.emit('rollForFirstPlayer', {}, (res) => {
@@ -1139,6 +1121,8 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
         rollCount,
         turnElapsed,
         gameElapsed,
+        // A player's whole time on turns, this turn included if it's theirs.
+        playerTime: (uid) => (cumulativeTurnTime[uid] || 0) + (gameState.players[gameState.turnIndex]?.userId === uid ? turnElapsed : 0),
         pendingAction,
         startPending: setPendingAction,
         resolvePendingCard,
@@ -1223,7 +1207,7 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
                             <span className="turn-info">
                                 Turn: <strong>{turnPlayer?.username || '?'}</strong>
                                 {gameStarted && (
-                                    <span className="turn-timer" title={`This turn: ${fmtTimer(turnElapsed)}\nTotal for ${turnPlayer?.username || '?'}: ${fmtTimer((cumulativeTurnTime[turnPlayer?.userId] || 0) + (gameState?.turnIndex === prevTurnIndexRef.current ? turnElapsed : 0))}`}>
+                                    <span className="turn-timer" title={`This turn: ${fmtTimer(turnElapsed)}\nTotal for ${turnPlayer?.username || '?'}: ${fmtTimer((cumulativeTurnTime[turnPlayer?.userId] || 0) + turnElapsed)}`}>
                                         {' '}{fmtTimer(turnElapsed)}
                                     </span>
                                 )}

@@ -651,7 +651,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                         </>
                     ) : started ? (
                         <>
-                            <span className="tt-turn" title="Turn time · game time">
+                            <span className="tt-turn" title={`This turn ${fmtTimer(a.turnElapsed)} · ${turnPlayer?.username || ''} in total ${fmtTimer(a.playerTime(turnPlayer?.userId))} · game ${fmtTimer(a.gameElapsed)}`}>
                                 <span className="tt-turn-dot" style={{ background: turnPlayer?.avatarColor }} />
                                 <b>{myTurn ? 'Your turn' : turnPlayer?.username}</b>
                                 <span className="tt-timer">{fmtTimer(a.turnElapsed)}</span>
@@ -730,7 +730,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                         style={{ '--c': p.avatarColor || '#d4af6f' }}
                         onClick={() => (pending ? a.resolvePendingPlayer(p) : p.userId === user.id ? viewRef.current?.goHome() : viewRef.current?.goPlayer(p.userId))}
                         onContextMenu={(e) => playerMenuAt(e, p)}
-                        title={`${p.username} — click to look, right-click for the player menu (key ${i + 1})`}>
+                        title={`${p.username}${started ? ` — ${fmtTimer(a.playerTime(p.userId))} on turns` : ''}\nClick to look · right-click for the player menu (key ${i + 1})`}>
                         <span className="tt-seat-dot" />
                         <span className="tt-seat-name">{p.username}</span>
                         <span className="tt-seat-life">{fmtNum(p.life)}</span>
