@@ -243,7 +243,14 @@ export default class CardObject {
         const k = 1 - Math.exp(-dt * (this.fast ? 30 : 14));
         const kr = 1 - Math.exp(-dt * 12);
         let moving = false;
+        // Carried cards stick to the hand that holds them; only the lift
+        // and turn are eased.
+        const stick = this.dragging || this.snapXZ;
         for (const key of ['x', 'z', 'y', 'scale']) {
+            if (stick && (key === 'x' || key === 'z')) {
+                if (c[key] !== g[key]) { c[key] = g[key]; moving = true; }
+                continue;
+            }
             const d = g[key] - c[key];
             if (Math.abs(d) > 0.002) { c[key] = damp(c[key], g[key], key === 'y' ? kr : k); moving = true; } else c[key] = g[key];
         }

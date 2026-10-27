@@ -10,6 +10,30 @@ import { labelTexture } from './engine/textures';
 
 const THICK = 0.032; // cm per card
 let bodyGeo = null;
+let slotMat = null;
+
+// A dashed card outline on the felt, so an empty pile is still a place you
+// can see and drop onto.
+function slotMaterial() {
+    if (slotMat) return slotMat;
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 176;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgba(0,0,0,0.28)';
+    x.strokeStyle = 'rgba(212,175,111,0.75)';
+    x.lineWidth = 4; x.setLineDash([10, 7]);
+    const r = 10, w = 120, h = 168, l = 4, t = 4;
+    x.beginPath();
+    x.moveTo(l + r, t); x.lineTo(l + w - r, t); x.quadraticCurveTo(l + w, t, l + w, t + r);
+    x.lineTo(l + w, t + h - r); x.quadraticCurveTo(l + w, t + h, l + w - r, t + h);
+    x.lineTo(l + r, t + h); x.quadraticCurveTo(l, t + h, l, t + h - r);
+    x.lineTo(l, t + r); x.quadraticCurveTo(l, t, l + r, t);
+    x.fill(); x.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    slotMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+    return slotMat;
+}
 const bodyMat = new THREE.MeshStandardMaterial({ color: '#d9d2c2', roughness: 0.85 });
 const countCache = new Map();
 
@@ -28,10 +52,13 @@ export default class PileObject {
     }
 
     // top: card data for the top card (or a {hiddenFace} stand-in), count,
-    // pose in world space, backTex for the owner's sleeve.
-    set({ top, count, x, z, yaw, backTex, owner, showCount = true }) {
+    // pose in world space, backTex for the owner's sleeve. title: a name
+    // shown above the pile; outline: draw the slot on the felt.
+    set({ top, count, x, z, yaw, backTex, owner, showCount = true, title = null, outline = false }) {
         this.count = count;
         this.pose = { x, z, yaw };
+        this._setOutline(outline, x, z, yaw);
+        this._setTitle(title, x, z);
         const h = Math.max(0.05, Math.min(count, 120) * THICK);
         this.height = h;
         this.body.visible = count > 1;
@@ -77,6 +104,47 @@ export default class PileObject {
         }
     }
 
+    _setOutline(on, x, z, yaw) {
+        if (on && !this.slot) {
+            const geo = new THREE.PlaneGeometry(CARD_W * 1.08, CARD_H * 1.06).rotateX(-Math.PI / 2);
+            this.slot = new THREE.Mesh(geo, slotMaterial());
+            this.slot.renderOrder = 1;
+            this.view.cardLayer.add(this.slot);
+        }
+        if (this.slot) {
+            this.slot.visible = on;
+            this.slot.position.set(x, 0.13, z);
+            this.slot.rotation.y = yaw;
+        }
+    }
+
+    _setTitle(title, x, z) {
+        if (title !== this.titleText) {
+            this.titleText = title;
+            if (this.title) { this.view.cardLayer.remove(this.title); this.title.material.map.dispose(); this.title.material.dispose(); this.title = null; }
+            if (title) {
+                const tex = labelTexture(title, { font: '600 34px Cinzel, Georgia, serif', fg: '#e2c287', border: 'rgba(212,175,111,0.5)' });
+                this.title = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false }));
+                this.title.scale.set(2.3 * tex.userData.aspect, 2.3, 1);
+                this.title.renderOrder = 6;
+                this.view.cardLayer.add(this.title);
+            }
+        }
+        if (this.title) this.title.position.set(x, 1.2 + (this.height || 0) + CARD_H * 0.15, z);
+    }
+
+    // Slide the whole pile (while it's being carried).
+    moveTo(x, z, lift = 0) {
+        const dx = x - this.pose.x, dz = z - this.pose.z;
+        this.pose = { ...this.pose, x, z };
+        this.body.position.x += dx; this.body.position.z += dz;
+        this.body.position.y = 0.12 + (this.height || 0) / 2 + lift;
+        if (this.top) this.top.setGoal({ x, z, y: 0.16 + (this.height || 0) + 0.03 + lift });
+        for (const o of [this.tag, this.title]) if (o) { o.position.x += dx; o.position.z += dz; }
+        if (this.slot) { this.slot.position.x = x; this.slot.position.z = z; }
+        this.view.engine.invalidate();
+    }
+
     update(dt) { return this.top ? this.top.update(dt) : false; }
 
     // Hit-test the pile's footprint (the whole slot, empty or not).
@@ -95,6 +163,8 @@ export default class PileObject {
     dispose() {
         this.top?.dispose();
         this.view.cardLayer.remove(this.body);
+        if (this.slot) { this.view.cardLayer.remove(this.slot); this.slot.geometry.dispose(); }
+        if (this.title) { this.view.cardLayer.remove(this.title); this.title.material.map.dispose(); this.title.material.dispose(); }
         if (this.tag) { this.view.cardLayer.remove(this.tag); this.tag.material.dispose(); }
     }
 }

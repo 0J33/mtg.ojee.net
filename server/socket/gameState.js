@@ -399,6 +399,8 @@ function getRoomStateForPlayer(room, userId, opts = {}) {
                 createdBy: pile.createdBy || null,
                 createdByName: pile.createdByName || null,
                 private: !!pile.private,
+                x: typeof pile.x === 'number' ? pile.x : null,
+                z: typeof pile.z === 'number' ? pile.z : null,
             })),
         started: room.started,
         gameStartedAt: room.gameStartedAt || null,

@@ -21,7 +21,8 @@ const ALWAYS_SHOWN = new Set(['library', 'graveyard', 'exile', 'commandZone']);
 const BASE_Y = 0.2;
 const LIFT_Y = 4.5;
 const DRAG_PX = 6;
-const LIVE_HZ = 50; // ms between presence packets
+const LIVE_HZ = 40; // ms between presence packets
+const INTERP_MS = 110; // remote presence plays back this far behind
 
 const GOLD = '#d4af6f';
 const ATTACK = '#e06060';
@@ -59,7 +60,12 @@ export default class TableView {
         this.mats = new Map();         // userId -> { mesh, key }
         this.ghosts = new Map();       // key -> CardObject (drag previews)
         this.remote = new Map();       // userId -> presence
-        this.overrides = new Map();    // instanceId -> { x, z, yaw, until }
+        this.intents = new Map();      // instanceId -> my unconfirmed change (see intent())
+        // Server states are numbered as they ARRIVE on the socket (acks and
+        // states share that ordering); React hands them to setState later.
+        this.netSeq = 0;
+        this.appliedSeq = 0;
+        this.seqOf = new WeakMap();    // state.players array -> arrival number
         this.selection = new Set();
         this.hover = null;
         this.layout = tableLayout(1);
@@ -81,6 +87,8 @@ export default class TableView {
         this._liveTimer = 0;
         this._onLive = (msg) => this._remoteLive(msg);
         socket.on('tableLive', this._onLive);
+        this._onNetState = (st) => { this.netSeq++; if (st?.players) this.seqOf.set(st.players, this.netSeq); };
+        socket.on('gameState', this._onNetState);
         this._onStroke = (st) => { if (st?.space === 'table') { this._addStroke(st); this.engine.invalidate(); } };
         this._onErased = ({ strokeIds } = {}) => { (strokeIds || []).forEach(id => this._removeStroke(id, true)); this.engine.invalidate(); };
         socket.on('newStroke', this._onStroke);
@@ -90,6 +98,67 @@ export default class TableView {
     // ─── state sync ────────────────────────────────────────────────────
 
     setState(state, { meId, isSpectator }) {
+        // A state that ARRIVED after an intent's ack already contains that
+        // change: from then on the server's word is final for it. A state
+        // that arrived before the ack (but reaches us later, via React) must
+        // not undo it.
+        const seq = this.seqOf.get(state.players) ?? this.appliedSeq;
+        this.appliedSeq = Math.max(this.appliedSeq, seq);
+        const now = performance.now();
+        for (const [id, it] of this.intents) {
+            if ((it.acked && seq > it.ackSeq) || now > it.expires) this.intents.delete(id);
+        }
+        this._apply(state, { meId, isSpectator });
+    }
+
+    // Redraw from the last state with the current intents (after making one).
+    resync() { if (this.state) this._apply(this.state, { meId: this.meId, isSpectator: this.isSpectator }); }
+
+    // ─── optimistic intents ───────────────────────────────────────────
+    // Something I did that the server hasn't confirmed yet. Until the first
+    // state after its ack, the table shows the intent instead of the older
+    // state, so nothing snaps back while the round trip is in flight.
+    //   pos:   { x, z, yaw } — where the card now lies
+    //   patch: { tapped, faceDown, flipped } — how it lies
+    //   leave: 'hide' | { x, z, y, yaw } — it's going to the hand / a pile
+    // Returns the socket ack to pass along with the emit.
+    intent(ids, data, { ttl = 10000 } = {}) {
+        const entry = { ...data, acked: false, ackSeq: 0, expires: performance.now() + ttl };
+        for (const id of ids) this.intents.set(id, entry);
+        return (res) => {
+            if (res?.error) {
+                for (const id of ids) if (this.intents.get(id) === entry) this.intents.delete(id);
+                this.resync();
+                return;
+            }
+            entry.acked = true;
+            entry.ackSeq = this.netSeq;
+        };
+    }
+
+    // intent() + show it right away.
+    optimistic(ids, data, opts) {
+        const ack = this.intent(ids, data, opts);
+        this.resync();
+        return ack;
+    }
+
+    // Send cards toward where they're going (their owner's pile, or out of
+    // sight into a hand) until the server removes them.
+    sendTo(ids, zone) {
+        const byPile = {};
+        for (const id of ids) {
+            const c = this.cards.get(id);
+            const pile = c && this.piles.get(`${c.ownerId}:${zone}`);
+            byPile[id] = zone === 'hand' || !pile ? 'hide'
+                : { x: pile.pose.x, z: pile.pose.z, y: 1 + (pile.height || 0), yaw: pile.pose.yaw };
+        }
+        const acks = ids.map(id => this.intent([id], { leave: byPile[id] }));
+        this.resync();
+        return (res) => acks.forEach(a => a(res));
+    }
+
+    _apply(state, { meId, isSpectator }) {
         this.state = state;
         this.meId = meId;
         this.isSpectator = !!isSpectator;
@@ -238,7 +307,7 @@ export default class TableView {
         const byId = new Map(bf.map(c => [c.instanceId, c]));
         const placed = [];
         const now = performance.now();
-        for (const card of bf) {
+        for (let card of bf) {
             const id = card.instanceId;
             seen.add(id);
             let obj = this.cards.get(id);
@@ -246,7 +315,17 @@ export default class TableView {
             if (!obj) { obj = new CardObject(this, id); this.cards.set(id, obj); }
             obj.zone = 'battlefield';
             obj.ownerId = p.userId;
+            const intent = this.intents.get(id);
+            if (intent?.patch) card = { ...card, ...intent.patch };
             obj.setData(card, { backTex, owner: p.userId });
+            if (intent?.leave) {
+                // On its way to a hand or pile: don't pull it back to the mat.
+                if (intent.leave === 'hide') obj.pivot.visible = false;
+                else obj.setGoal(intent.leave);
+                obj.leaving = true;
+                continue;
+            }
+            if (obj.leaving) { obj.leaving = false; obj.pivot.visible = true; }
 
             let px = card.px ?? 0, py = card.py ?? 0;
             // Attachments tuck under their host, peeking out above it.
@@ -269,11 +348,13 @@ export default class TableView {
             }
             placed.push({ id, wx: w.x, wz: w.z, y });
             const goal = { x: w.x, z: w.z, y, yaw, flip: card.faceDown ? Math.PI : 0, scale: 1 };
-            const ov = this.overrides.get(id);
-            if (ov) {
-                const close = Math.hypot(ov.x - w.x, ov.z - w.z) < 0.3;
-                if (close || now > ov.until) this.overrides.delete(id);
-                else { goal.x = ov.x; goal.z = ov.z; goal.yaw = ov.yaw ?? goal.yaw; }
+            if (intent?.pos) { goal.x = intent.pos.x; goal.z = intent.pos.z; if (intent.pos.yaw != null) goal.yaw = intent.pos.yaw; }
+            // Someone else just dropped this card: until the server shows it
+            // somewhere new, keep it where their hand let go.
+            const rh = obj.remoteRelease;
+            if (rh) {
+                if (now < rh.until && card.px === rh.px && card.py === rh.py && p.userId === rh.owner) { obj.restGoal = goal; continue; }
+                obj.remoteRelease = null;
             }
             if (obj.dragging || obj.remoteHeld) {
                 obj.restGoal = goal;
@@ -285,6 +366,11 @@ export default class TableView {
                     obj.setGoal({ ...ps.ghost.cur, flip: goal.flip });
                     ps.ghost.dispose();
                     this._pendingSpawn = null;
+                } else if (fresh) {
+                    // Someone just played this from their hand: grow it out
+                    // of the card back they were carrying.
+                    const g = this._takeLingeringGhost(goal.x, goal.z);
+                    if (g) { obj.setGoal({ ...g.cur, flip: goal.flip }); g.dispose(); }
                 }
                 obj.setGoal(goal);
             }
@@ -330,12 +416,19 @@ export default class TableView {
             obj.zone = `pile:${pile.id}`;
             obj.shared = pile;
             obj.cardsData = pile.cards || [];
+            // Where its creator put it, or a spot on the ring in the middle.
             const a = Math.PI / 4 + i * (2 * Math.PI / Math.max(4, n));
-            const x = Math.sin(a) * ring, z = Math.cos(a) * ring;
+            const placed = typeof pile.x === 'number' && typeof pile.z === 'number';
+            let x = placed ? pile.x : Math.sin(a) * ring, z = placed ? pile.z : Math.cos(a) * ring;
+            if (this.pileDrag?.pile === obj) ({ x, z } = this.pileDrag.at);
             const cards = pile.cards || [];
             const last = cards[cards.length - 1];
             const top = last ? { ...last, tapped: false } : null;
-            obj.set({ top, count: pile.count ?? cards.length, x, z, yaw: Math.atan2(x, z), backTex: this.backs?.get(pile.createdBy) || cardBackTexture(null), owner: pile.createdBy });
+            obj.set({
+                top, count: pile.count ?? cards.length, x, z, yaw: this.mySeat?.theta || 0,
+                backTex: this.backs?.get(pile.createdBy) || cardBackTexture(null), owner: pile.createdBy,
+                title: `${pile.name}${pile.private ? ' · private' : ''}`, outline: true,
+            });
         });
     }
 
@@ -720,7 +813,8 @@ export default class TableView {
         } else if (hit.kind === 'card' && hit.zone === 'stack') {
             this.gesture = { kind: 'stackPress', hit, sx: e.clientX, sy: e.clientY };
         } else if (hit.kind === 'pile' && !this.isSpectator) {
-            this.gesture = { kind: 'pilePress', hit, sx: e.clientX, sy: e.clientY };
+            const shared = typeof hit.zone === 'string' && hit.zone.startsWith('pile:');
+            this.gesture = { kind: shared && e.shiftKey ? 'pileMovePress' : 'pilePress', hit, sx: e.clientX, sy: e.clientY };
         } else {
             // Empty felt: drag moves the camera. Box select is the middle
             // button, Shift+drag, or the touch "Box select" toggle.
@@ -761,6 +855,12 @@ export default class TableView {
             this._startCardDrag(g.hit, e);
         } else if (g.kind === 'pilePress' && far) {
             this._startPileDrag(g.hit, e);
+        } else if (g.kind === 'pileMovePress' && far) {
+            this.gesture = { ...g, kind: 'pileMove' };
+            this.pileDrag = { pile: g.hit.pile, at: { x: g.hit.pile.pose.x, z: g.hit.pile.pose.z } };
+        } else if (g.kind === 'pileMove') {
+            const pt = this.tablePoint(e.clientX, e.clientY);
+            if (pt) { this.pileDrag.at = pt; this.pileDrag.pile.moveTo(pt.x, pt.z, 2); }
         } else if (g.kind === 'boxPress' && far) {
             this.gesture = { ...g, kind: 'box' };
             this.cb.onBox?.({ x0: g.sx, y0: g.sy, x1: e.clientX, y1: e.clientY });
@@ -781,6 +881,13 @@ export default class TableView {
         if (this.drag) { this._endDrag(e); return; }
         if (!g) return;
         if (g.kind === 'draw' || g.kind === 'erase') { this.gesture = g; this._drawEnd(); return; }
+        if (g.kind === 'pileMove') {
+            const { pile, at } = this.pileDrag;
+            pile.moveTo(at.x, at.z, 0);
+            this.socket.emit('placePile', { pileId: pile.zone.slice(5), x: at.x, z: at.z }, () => { this.pileDrag = null; });
+            return;
+        }
+        if (g.kind === 'pileMovePress') { this.cb.onPileClick?.(g.hit, e.clientX, e.clientY); return; }
         if (g.kind === 'rmb' && !g.moved) {
             const hit = this.pick(e.clientX, e.clientY);
             if (hit.kind === 'card' && hit.zone === 'battlefield' && !this.selection.has(hit.id)) this.setSelection([hit.id]);
@@ -1129,8 +1236,10 @@ export default class TableView {
         if (target.kind === 'hand') {
             if (d.fromZone === 'hand') return fail();
             if (d.fromZone === 'library') this.socket.emit('drawCards', { count: 1 });
-            else if (d.kind === 'cards') this.socket.emit('bulkMove', { instanceIds: ids, toZone: 'hand', targetPlayerId: this.meId });
-            else this.socket.emit('moveCard', { instanceId: ids[0], fromZone: d.fromZone, toZone: 'hand', targetPlayerId: this.meId });
+            else if (d.kind === 'cards') {
+                for (const it of d.items) it.obj.pivot.visible = false;
+                this.socket.emit('bulkMove', { instanceIds: ids, toZone: 'hand', targetPlayerId: this.meId }, this.optimistic(ids, { leave: 'hide' }));
+            } else this.socket.emit('moveCard', { instanceId: ids[0], fromZone: d.fromZone, toZone: 'hand', targetPlayerId: this.meId });
             this._clearGhost();
             this.cb.sfx?.('draw');
             return;
@@ -1140,9 +1249,12 @@ export default class TableView {
             const lib = zone === 'library' ? { libraryPosition: bottom ? 'bottom' : 'top' } : {};
             if (d.kind === 'cards') {
                 // A pile owner's library / graveyard / exile: cards go to that player.
-                this.socket.emit('bulkMove', { instanceIds: ids, toZone: zone, targetPlayerId: target.ownerId, ...lib });
+                const at = { x: target.pile.pose.x, z: target.pile.pose.z, y: 1 + (target.pile.height || 0), yaw: target.pile.pose.yaw };
+                this.socket.emit('bulkMove', { instanceIds: ids, toZone: zone, targetPlayerId: target.ownerId, ...lib }, this.optimistic(ids, { leave: at }));
             } else {
-                this.socket.emit('moveCard', { instanceId: ids[0], fromZone: d.fromZone, toZone: zone, targetPlayerId: target.ownerId, ...lib, ...(d.fromZone === 'library' && zone === 'exile' ? { faceDown: true } : {}) });
+                if (d.fromZone === 'hand') this.cb.onHandOut?.(ids[0], true);
+                this.socket.emit('moveCard', { instanceId: ids[0], fromZone: d.fromZone, toZone: zone, targetPlayerId: target.ownerId, ...lib, ...(d.fromZone === 'library' && zone === 'exile' ? { faceDown: true } : {}) },
+                    (res) => { if (res?.error && d.fromZone === 'hand') this.cb.onHandOut?.(ids[0], false); });
             }
             for (const it of d.items) {
                 // Fly into the pile; the state update removes the object.
@@ -1174,12 +1286,14 @@ export default class TableView {
                 // spot in their rows, so don't pin it where it was dropped.
                 if (dest !== it.ownerId && !inBattlefield(m.px, m.py)) continue;
                 const w = matToWorld(seat, m.px, m.py);
-                this.overrides.set(it.id, { x: w.x, z: w.z, yaw: cardYaw(seat.theta, it.obj.data || {}), until: performance.now() + 2000 });
-                it.obj.setGoal({ x: w.x, z: w.z, y: BASE_Y + 1, yaw: cardYaw(seat.theta, it.obj.data || {}) });
+                const yaw = cardYaw(seat.theta, it.obj.data || {});
+                it.ack = this.intent([it.id], { pos: { x: w.x, z: w.z, yaw } });
+                it.obj.setGoal({ x: w.x, z: w.z, y: BASE_Y + 1, yaw });
             }
             for (const [dest, moves] of byTarget) {
                 const sameOwner = moves.every(m => this.cards.get(m.instanceId)?.ownerId === dest);
-                this.socket.emit('placeCards', { moves, ...(sameOwner ? {} : { targetPlayerId: dest }) });
+                const acks = d.items.filter(it => moves.some(m => m.instanceId === it.id) && it.ack).map(it => it.ack);
+                this.socket.emit('placeCards', { moves, ...(sameOwner ? {} : { targetPlayerId: dest }) }, (res) => acks.forEach(a => a(res)));
                 const attached = moves.filter(m => this.cards.get(m.instanceId)?.data?.attachedTo);
                 for (const m of attached) this.socket.emit('setCardField', { instanceId: m.instanceId, field: 'attachedTo', value: null });
             }
@@ -1189,9 +1303,17 @@ export default class TableView {
             if (!seat) return fail();
             const m = worldToMat(seat, pt.x, pt.z);
             const faceDown = d.fromZone === 'library' ? true : (d.faceDown || this.keys.has('f')) || undefined;
+            const pinned0 = ownerId === this.meId || inBattlefield(m.px, m.py);
+            const w0 = matToWorld(seat, m.px, m.py);
+            const playAck = d.items[0].id !== '__top' && pinned0
+                ? this.intent([d.items[0].id], { pos: { x: w0.x, z: w0.z } }) : null;
+            if (d.fromZone === 'hand') this.cb.onHandOut?.(d.items[0].id, true);
             this.socket.emit('moveCard', {
                 instanceId: d.items[0].id, fromZone: d.fromZone, toZone: 'battlefield', targetPlayerId: ownerId,
                 px: m.px, py: m.py, ...(faceDown !== undefined ? { faceDown } : {}),
+            }, (res) => {
+                playAck?.(res);
+                if (res?.error && d.fromZone === 'hand') this.cb.onHandOut?.(d.items[0].id, false);
             });
             // Hand the ghost over to the real card when it appears.
             const ghost = this.ghosts.get('drag');
@@ -1201,7 +1323,6 @@ export default class TableView {
                 const w = matToWorld(seat, m.px, m.py);
                 ghost.setGoal({ x: w.x, z: w.z, y: BASE_Y + 0.8, yaw: seat.theta });
                 const id = d.items[0].id;
-                this.overrides.set(id, { x: w.x, z: w.z, until: performance.now() + 2000 });
                 if (this._pendingSpawn) this._pendingSpawn.ghost.dispose();
                 this._pendingSpawn = { id, ghost };
                 setTimeout(() => {
@@ -1241,77 +1362,127 @@ export default class TableView {
         this.socket.emit('tableLive', msg);
     }
 
+    // Presence packets are buffered and played back a little in the past
+    // (INTERP_MS), interpolating between the two packets around that moment.
+    // Network jitter then never shows up as a cursor or card jumping.
     _remoteLive(msg) {
         if (!msg || msg.userId === this.meId) return;
         let r = this.remote.get(msg.userId);
         if (!r) {
-            r = { cursor: makeCursor(msg.color), x: msg.x ?? 0, z: msg.z ?? 0, ghosts: [] };
+            r = { cursor: makeCursor(msg.color), x: msg.x ?? 0, z: msg.z ?? 0, ghosts: [], held: new Set(), samples: [] };
             this.cursorLayer.add(r.cursor);
             this.remote.set(msg.userId, r);
         }
         r.username = msg.username;
         r.color = msg.color;
         r.isSpectator = msg.isSpectator;
-        r.tx = msg.x; r.tz = msg.z;
-        setRemotePen(r, msg.pen);
         r.seenAt = performance.now();
-        if (msg.x == null) r.hidden = true; else r.hidden = false;
-        // Release whatever they were holding.
-        for (const id of r.held || []) {
-            const c = this.cards.get(id);
-            if (c && c.remoteHeld?.userId === msg.userId) {
-                c.remoteHeld = null; c.fast = false;
-                if (c.restGoal) c.setGoal(c.restGoal);
-            }
-        }
-        r.held = [];
-        const backs = [];
-        if (!msg.end && Array.isArray(msg.drag)) {
-            for (const d of msg.drag) {
-                const c = d.id ? this.cards.get(d.id) : null;
-                if (c && c.zone === 'battlefield') {
-                    c.remoteHeld = { userId: msg.userId, color: msg.color };
-                    c.fast = true;
-                    c.setGoal({ x: d.x, z: d.z, y: LIFT_Y, yaw: d.r });
-                    r.held.push(c.id);
-                } else backs.push(d);
-            }
-        }
-        // Cards from hidden zones: card backs floating along.
-        while (r.ghosts.length > backs.length) r.ghosts.pop().dispose();
-        backs.forEach((d, i) => {
-            let g = r.ghosts[i];
-            if (!g) {
-                g = new CardObject(this, `rghost:${msg.userId}:${i}`);
-                g.setData({ instanceId: g.id, hiddenFace: true, faceDown: true }, { backTex: this.backs?.get(msg.userId) || cardBackTexture(null), owner: msg.userId });
-                g.material.uniforms.tableR.value = this.tableRadius;
-                g.fast = true;
-                g.setGoal({ x: d.x, z: d.z, y: LIFT_Y, yaw: d.r, flip: Math.PI, scale: 1 });
-                r.ghosts[i] = g;
-            }
-            g.setGoal({ x: d.x, z: d.z, y: LIFT_Y, yaw: d.r, flip: Math.PI });
-        });
-        this._refreshGlows();
+        r.samples.push({ t: r.seenAt, x: msg.x, z: msg.z, drag: msg.end ? null : (Array.isArray(msg.drag) ? msg.drag : null), pen: msg.pen });
+        if (r.samples.length > 24) r.samples.splice(0, r.samples.length - 24);
         this.engine.invalidate();
+    }
+
+    _remoteAt(r, t) {
+        const S = r.samples;
+        if (!S.length) return null;
+        if (t <= S[0].t) return { ...S[0] };
+        for (let i = S.length - 1; i >= 0; i--) {
+            if (S[i].t <= t) {
+                const a = S[i], b = S[i + 1];
+                if (!b || a.x == null || b.x == null) return { ...a };
+                const f = Math.min(1, (t - a.t) / Math.max(1, b.t - a.t));
+                const lerp = (u, v) => u + (v - u) * f;
+                let drag = a.drag;
+                if (a.drag && b.drag && a.drag.length === b.drag.length) {
+                    drag = a.drag.map((d, k) => ({ ...d, x: lerp(d.x, b.drag[k].x), z: lerp(d.z, b.drag[k].z) }));
+                }
+                return { x: lerp(a.x, b.x), z: lerp(a.z, b.z), drag, pen: a.pen };
+            }
+        }
+        return { ...S[S.length - 1] };
     }
 
     _tickRemote(dt) {
         let busy = false;
         const now = performance.now();
-        const k = 1 - Math.exp(-dt * 16);
         for (const [uid, r] of this.remote) {
             const stale = now - r.seenAt > 6000;
-            r.cursor.visible = !r.hidden && !stale && r.tx != null;
-            if (r.tx != null) {
-                const dx = r.tx - r.x, dz = r.tz - r.z;
-                if (Math.abs(dx) + Math.abs(dz) > 0.01) { r.x += dx * k; r.z += dz * k; busy = true; }
-                r.cursor.position.set(r.x, 0.6, r.z);
-            }
+            const st = this._remoteAt(r, now - INTERP_MS);
+            if (now - r.seenAt < INTERP_MS + 400) busy = true; // still playing back
+            if (!st) continue;
+            r.hidden = st.x == null;
+            r.cursor.visible = !r.hidden && !stale;
+            if (!r.hidden) { r.x = st.x; r.z = st.z; r.cursor.position.set(st.x, 0.6, st.z); }
+            setRemotePen(r, st.pen);
+            this._remoteCarry(uid, r, st.drag || [], now);
             for (const g of r.ghosts) if (g.update(dt)) busy = true;
-            if (stale && r.ghosts.length) { r.ghosts.forEach(g => g.dispose()); r.ghosts = []; }
             if (!this.playerById?.has(uid) && stale) { this.cursorLayer.remove(r.cursor); this.remote.delete(uid); }
         }
+        // Card backs someone just let go of: they wait (briefly) for the
+        // real card to show up and take their place.
+        this.lingering = (this.lingering || []).filter(g => {
+            if (now > g.lingerUntil) { g.dispose(); return false; }
+            if (g.update(dt)) busy = true;
+            return true;
+        });
         return busy;
+    }
+
+    // What a remote player is carrying, frame by frame.
+    _remoteCarry(uid, r, drag, now) {
+        const holding = new Set();
+        const backs = [];
+        for (const d of drag) {
+            const c = d.id ? this.cards.get(d.id) : null;
+            if (c && c.zone === 'battlefield') {
+                holding.add(c.id);
+                if (!c.remoteHeld) { c.remoteHeld = { userId: uid, color: r.color }; c.remoteRelease = null; this._refreshGlows(); }
+                c.snapXZ = true;
+                c.setGoal({ x: d.x, z: d.z, y: LIFT_Y, yaw: d.r });
+            } else backs.push(d);
+        }
+        // Let go: the card stays where it was dropped until the server
+        // says where it actually is (no snapping back to the old spot).
+        for (const id of r.held) {
+            if (holding.has(id)) continue;
+            const c = this.cards.get(id);
+            if (!c || c.remoteHeld?.userId !== uid) continue;
+            c.remoteHeld = null;
+            c.snapXZ = false;
+            c.remoteRelease = { until: now + 3000, px: c.data?.px, py: c.data?.py, owner: c.ownerId };
+            c.setGoal({ y: BASE_Y + 0.4 });
+            this._refreshGlows();
+        }
+        r.held = holding;
+        // Card backs for cards from hidden zones.
+        while (r.ghosts.length > backs.length) {
+            const g = r.ghosts.pop();
+            g.snapXZ = false;
+            g.setGoal({ y: BASE_Y + 0.6 });
+            g.lingerUntil = now + 2500;
+            (this.lingering = this.lingering || []).push(g);
+        }
+        backs.forEach((d, i) => {
+            let g = r.ghosts[i];
+            if (!g) {
+                g = new CardObject(this, `rghost:${uid}:${now}:${i}`);
+                g.setData({ instanceId: g.id, hiddenFace: true, faceDown: true }, { backTex: this.backs?.get(uid) || cardBackTexture(null), owner: uid });
+                g.material.uniforms.tableR.value = this.tableRadius;
+                g.setGoal({ x: d.x, z: d.z, y: LIFT_Y, yaw: d.r, flip: Math.PI, scale: 1 });
+                r.ghosts[i] = g;
+            }
+            g.snapXZ = true;
+            g.setGoal({ x: d.x, z: d.z, y: LIFT_Y, yaw: d.r, flip: Math.PI });
+        });
+    }
+
+    _takeLingeringGhost(x, z) {
+        let best = -1, bestD = 30;
+        (this.lingering || []).forEach((g, i) => {
+            const d = Math.hypot(g.cur.x - x, g.cur.z - z);
+            if (d < bestD) { bestD = d; best = i; }
+        });
+        return best >= 0 ? this.lingering.splice(best, 1)[0] : null;
     }
 
     // For the DOM layer: remote cursors' screen positions.
@@ -1340,6 +1511,12 @@ export default class TableView {
             out.push({ userId: p.userId, x: pt.x, y: pt.y, visible: pt.visible, dist: this.engine.camera.position.distanceTo(v) });
         }
         return out;
+    }
+
+    // Mat-local → world for a player's mat (null if they have no seat).
+    matWorld(ownerId, px, py) {
+        const seat = this.seatOf?.get(ownerId);
+        return seat ? matToWorld(seat, px, py) : null;
     }
 
     // Screen-space bounding box of a card object (all four corners
@@ -1381,6 +1558,7 @@ export default class TableView {
         el.removeEventListener('dblclick', this._onDbl);
         el.removeEventListener('pointerleave', this._onLeave);
         this.socket.off('tableLive', this._onLive);
+        this.socket.off('gameState', this._onNetState);
         this.socket.off('newStroke', this._onStroke);
         this.socket.off('erasedStrokes', this._onErased);
         clearTimeout(this._longPress);

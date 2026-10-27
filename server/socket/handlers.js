@@ -154,7 +154,7 @@ const SNAPSHOT_EVENTS = new Set([
     'mulliganBottom', 'takeControl',
     'setHandSizeEnforce', 'setSharedTeamLife',
     'createPile', 'deletePile', 'renamePile', 'shufflePile', 'setPilePrivate',
-    'placeCards', 'setMat',
+    'placeCards', 'setMat', 'placePile',
 ]);
 
 // Auto-save interval
@@ -1367,6 +1367,20 @@ module.exports = function registerSocketHandlers(io) {
             player.mat = mat;
             broadcastRoomState(io, room);
             callback?.(error ? { error, mat } : { success: true, mat });
+        });
+
+        // Move a shared pile on the 3d table.
+        socket.on('placePile', ({ pileId, x, z } = {}, callback) => {
+            const room = getRoom(currentRoom);
+            if (!room) return callback?.({ error: 'Not in a room' });
+            const pile = (room.piles || []).find(p => p.id === pileId);
+            const px = Number(x), pz = Number(z);
+            if (!pile || !isFinite(px) || !isFinite(pz)) return callback?.({ error: 'Bad pile' });
+            if (pile.private && pile.createdBy !== currentUserId) return callback?.({ error: 'Only the owner can move a private pile' });
+            pile.x = Math.round(Math.max(-400, Math.min(400, px)) * 10) / 10;
+            pile.z = Math.round(Math.max(-400, Math.min(400, pz)) * 10) / 10;
+            broadcastRoomState(io, room);
+            callback?.({ success: true });
         });
 
         socket.on('updateCardPosition', ({ instanceId, x, y, zIndex }) => {
@@ -3965,7 +3979,7 @@ module.exports = function registerSocketHandlers(io) {
         // out. Deleting a pile sends its cards to the creator's hand (or the
         // first player's hand if creator isn't present).
 
-        socket.on('createPile', ({ name, private: isPrivate }, callback) => {
+        socket.on('createPile', ({ name, private: isPrivate, x, z }, callback) => {
             const room = getRoom(currentRoom);
             if (!room) return callback?.({ error: 'Not in a room' });
             if (!room.piles) room.piles = [];
@@ -3980,6 +3994,9 @@ module.exports = function registerSocketHandlers(io) {
                 createdByName: player?.username || null,
                 private: !!isPrivate,
             };
+            // Where it sits on the 3d table (world cm); unset = automatic.
+            const px = Number(x), pz = Number(z);
+            if (isFinite(px) && isFinite(pz)) { pile.x = Math.max(-400, Math.min(400, px)); pile.z = Math.max(-400, Math.min(400, pz)); }
             room.piles.push(pile);
             addAndBroadcastAction(io, room, currentUserId, 'createPile', { name: pileName, private: pile.private });
             broadcastRoomState(io, room);

@@ -54,6 +54,14 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     const [dragging, setDragging] = useState(false);
     const [selectMode, setSelectMode] = useState(false);
     const [drawOn, setDrawOn] = useState(false);
+    // Hand cards on their way to the table: gone from the hand at once, back
+    // only if the server refuses the move.
+    const [handOut, setHandOut] = useState(() => new Set());
+    const markHandOut = useCallback((id, out) => setHandOut(prev => {
+        const next = new Set(prev);
+        if (out) next.add(id); else next.delete(id);
+        return next;
+    }), []);
     const onPen = useCallback((pen) => viewRef.current?.setPen(pen), []);
     const moreRef = useRef(null);
     const moreBtnRef = useRef(null);
@@ -111,6 +119,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 onDragState: (d) => { setDragging(d); if (!d) handRef.current?.endDrag(); },
                 isOverHand: (x, y) => !!handRef.current?.contains(x, y),
                 interceptClick: (hit) => resolvePending(hit),
+                onHandOut: (id, out) => markHandOutRef.current(id, out),
                 onInteract: () => setMenu(null),
                 onFrame: () => placeOverlays(),
                 sfx: (name) => sfx.play(name === 'place' ? 'move' : name),
@@ -124,6 +133,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    const markHandOutRef = useRef(markHandOut);
+    markHandOutRef.current = markHandOut;
     const onSelectionChangeRef = useRef(onSelectionChange);
     onSelectionChangeRef.current = (ids) => {
         const cur = selectedIdsRef.current;
@@ -212,21 +223,24 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
         switch (name) {
             case 'tap': {
                 const anyUntapped = cards.some(c => !c.tapped);
-                socket.emit('bulkTap', { instanceIds: ids, tapped: anyUntapped });
+                socket.emit('bulkTap', { instanceIds: ids, tapped: anyUntapped }, v.optimistic(ids, { patch: { tapped: anyUntapped } }));
                 sfx.play(anyUntapped ? 'tap' : 'untap');
                 break;
             }
             case 'flip':
-                for (const c of cards) socket.emit(c.backImageUri ? 'flipCard' : 'toggleFaceDown', { instanceId: c.instanceId });
+                for (const c of cards) {
+                    const patch = c.backImageUri ? { flipped: !c.flipped } : { faceDown: !c.faceDown };
+                    socket.emit(c.backImageUri ? 'flipCard' : 'toggleFaceDown', { instanceId: c.instanceId }, v.optimistic([c.instanceId], { patch }));
+                }
                 sfx.play('flip');
                 break;
             case 'graveyard': case 'exile': case 'hand':
                 // Cards go to their owner's zone (the player whose mat they're on).
-                groupByOwner(ids).forEach((list, owner) => socket.emit('bulkMove', { instanceIds: list, toZone: name, targetPlayerId: owner }));
+                groupByOwner(ids).forEach((list, owner) => socket.emit('bulkMove', { instanceIds: list, toZone: name, targetPlayerId: owner }, v.sendTo(list, name)));
                 sfx.play('move');
                 break;
             case 'libraryTop': case 'libraryBottom':
-                groupByOwner(ids).forEach((list, owner) => socket.emit('bulkMove', { instanceIds: list, toZone: 'library', targetPlayerId: owner, ...(name === 'libraryTop' ? { libraryPosition: 'top' } : {}) }));
+                groupByOwner(ids).forEach((list, owner) => socket.emit('bulkMove', { instanceIds: list, toZone: 'library', targetPlayerId: owner, ...(name === 'libraryTop' ? { libraryPosition: 'top' } : {}) }, v.sendTo(list, 'library')));
                 sfx.play('move');
                 break;
             case 'counter+': case 'counter-': {
@@ -244,6 +258,15 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // Untap everything of mine, shown at once.
+    function untapAll() {
+        const v = viewRef.current;
+        const mine = (meRef.current?.zones?.battlefield || []).filter(c => c.tapped).map(c => c.instanceId);
+        if (v && mine.length) socket.emit('untapAll', v.optimistic(mine, { patch: { tapped: false } }));
+        else socket.emit('untapAll');
+        sfx.play('untap');
+    }
 
     function groupByOwner(ids) {
         const m = new Map();
@@ -265,7 +288,10 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             const moves = cards.map((c, i) => spread
                 ? { instanceId: c.instanceId, px: base.px + (i - (cards.length - 1) / 2) * 7.2, py: base.py }
                 : { instanceId: c.instanceId, px: base.px, py: base.py - i * 0.9 });
-            socket.emit('placeCards', { moves });
+            const v = viewRef.current;
+            const acks = moves.map(m => { const w = v.matWorld(owner, m.px, m.py); return w ? v.intent([m.instanceId], { pos: w }) : null; });
+            v.resync();
+            socket.emit('placeCards', { moves }, (res) => acks.forEach(a => a?.(res)));
         });
         sfx.play('pile');
     }
@@ -350,7 +376,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 { divider: true },
                 ...(owner ? [{ label: `${owner.username}: player menu...`, onClick: () => A.playerMenu({ preventDefault() {}, clientX: x, clientY: y }, owner) }] : []),
                 ...(owner?.userId === user.id ? [
-                    { label: 'Untap all  (U)', onClick: A.untapAll },
+                    { label: 'Untap all  (U)', onClick: untapAll },
                     { label: 'Select all mine  (Ctrl+A)', onClick: selectAllMine },
                     { label: 'Customize mat & sleeves...', onClick: () => setMatOpen(true) },
                 ] : []),
@@ -363,12 +389,22 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 { label: 'Create token...', onClick: () => A.openSearch('token') },
                 { label: 'Find any card...', onClick: () => A.openSearch('add') },
                 { label: 'Roll dice / flip coin...', onClick: A.openDice },
-                { label: 'New shared pile', onClick: () => socket.emit('createPile', {}) },
+                { label: 'New shared pile here', onClick: () => newPile(false, hit) },
+                { label: 'New private pile here', onClick: () => newPile(true, hit) },
                 { label: 'Draw on the table  (P)', onClick: () => setDrawOn(true) },
-                { label: 'Untap all  (U)', onClick: A.untapAll },
+                { label: 'Untap all  (U)', onClick: untapAll },
             ];
         }
         if (items.length) setMenu({ x, y, items });
+    }
+
+    // A shared pile where you right-clicked (or in the middle), named.
+    async function newPile(isPrivate, at) {
+        const name = await aRef.current.promptText?.(isPrivate ? 'Name your private pile' : 'Name the shared pile', isPrivate ? 'Private pile' : 'Shared pile');
+        if (name === null || name === undefined) return;
+        const pos = at && typeof at.x === 'number' ? { x: at.x, z: at.z } : {};
+        socket.emit('createPile', { name: String(name).trim() || undefined, private: isPrivate, ...pos });
+        sfx.play('pile');
     }
 
     const sharedPileOf = (zone) => typeof zone === 'string' && zone.startsWith('pile:')
@@ -377,6 +413,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     function sharedPileMenu(pile) {
         const items = [
             { label: `Open "${pile.name}" (${pile.count ?? pile.cards?.length ?? 0})`, onClick: () => setZoneOpen({ pileId: pile.id }) },
+            { label: 'Draw the top card', onClick: () => { const c = (pile.cards || [])[pile.cards.length - 1]; if (c) socket.emit('moveCard', { instanceId: c.instanceId, fromZone: `pile:${pile.id}`, toZone: 'hand', targetPlayerId: user.id }); } },
+            { label: 'Move the pile  (Shift+drag)', onClick: () => aRef.current.alert?.('Hold Shift and drag the pile to move it. A plain drag takes the top card.') },
             { label: 'Shuffle pile', onClick: () => { socket.emit('shufflePile', { pileId: pile.id }); sfx.play('shuffle'); } },
             { label: 'Rename...', onClick: async () => { const n = await aRef.current.promptText?.('Pile name', pile.name); if (n) socket.emit('renamePile', { pileId: pile.id, name: n }); } },
         ];
@@ -473,7 +511,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 case '-': case '_': act('counter-'); break;
                 case 'g': act(e.shiftKey ? 'spread' : 'gather'); break;
                 case 'c': socket.emit('drawCards', { count: 1, ...(e.shiftKey ? { faceDown: true } : {}) }); sfx.play('draw'); break;
-                case 'u': A.untapAll(); break;
+                case 'u': untapAll(); break;
                 default: break;
             }
         };
@@ -493,22 +531,31 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     // ─── hand dock wiring ──────────────────────────────────────────────
     const handCards = useMemo(() => {
         if (isSpectator) return [];
-        return (me?.zones?.hand || []).filter(c => !c.hidden);
-    }, [me, isSpectator]);
+        return (me?.zones?.hand || []).filter(c => !c.hidden && !handOut.has(c.instanceId));
+    }, [me, isSpectator, handOut]);
+    // Forget cards that have really left the hand.
+    useEffect(() => {
+        if (!handOut.size) return;
+        const inHand = new Set((me?.zones?.hand || []).map(c => c.instanceId));
+        if ([...handOut].some(id => !inHand.has(id))) setHandOut(prev => new Set([...prev].filter(id => inHand.has(id))));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [me]);
 
     const handMenu = (card, x, y) => {
         if (!me) return;
         const items = [
             { label: 'Play  (double-click)', onClick: () => playFromHand(card) },
-            { label: 'Play face-down', onClick: () => socket.emit('moveCard', { instanceId: card.instanceId, fromZone: 'hand', toZone: 'battlefield', targetPlayerId: user.id, faceDown: true }) },
+            { label: 'Play face-down', onClick: () => playFromHand(card, { faceDown: true }) },
             { divider: true },
             ...cardMenuItems(card, 'hand', me),
         ];
         setMenu({ x, y, items });
     };
 
-    const playFromHand = (card) => {
-        socket.emit('moveCard', { instanceId: card.instanceId, fromZone: 'hand', toZone: 'battlefield', targetPlayerId: user.id });
+    const playFromHand = (card, extra = {}) => {
+        markHandOut(card.instanceId, true);
+        socket.emit('moveCard', { instanceId: card.instanceId, fromZone: 'hand', toZone: 'battlefield', targetPlayerId: user.id, ...extra },
+            (res) => { if (res?.error) markHandOut(card.instanceId, false); });
         sfx.play('move');
     };
 
@@ -630,7 +677,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                     {!isSpectator && started && !compact && (
                         <>
                             <button className="tt-icon" onClick={a.undo} title="Undo (Ctrl+Z)"><Icon name="reset" size={17} /><span>Undo</span></button>
-                            <button className="tt-icon" onClick={a.untapAll} title="Untap all (U)"><Icon name="refresh" size={17} /><span>Untap</span></button>
+                            <button className="tt-icon" onClick={untapAll} title="Untap all (U)"><Icon name="refresh" size={17} /><span>Untap</span></button>
                             <button className="tt-icon" onClick={() => a.openSearch('token')} title="Create a token"><Icon name="plus" size={17} /><span>Token</span></button>
                             <button className="tt-icon" onClick={() => a.openSearch('add')} title="Find any card"><Icon name="eye" size={17} /><span>Card</span></button>
                             <button className="tt-icon" onClick={a.openDice} title="Dice & coins"><Icon name="star" size={17} /><span>Dice</span></button>
@@ -645,7 +692,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                         {!isSpectator && started && compact && (
                             <MoreGroup title="Quick">
                                 <MoreTile icon="reset" label="Undo" onClick={a.undo} keep />
-                                <MoreTile icon="refresh" label="Untap all" onClick={a.untapAll} keep />
+                                <MoreTile icon="refresh" label="Untap all" onClick={untapAll} keep />
                                 <MoreTile icon="plus" label="Token" onClick={() => a.openSearch('token')} />
                                 <MoreTile icon="eye" label="Find card" onClick={() => a.openSearch('add')} />
                                 <MoreTile icon="star" label="Dice" onClick={a.openDice} />
@@ -656,7 +703,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                             <MoreGroup title="Table">
                                 {started && <MoreTile icon="pencil" label="Custom cards" onClick={a.openCustom} />}
                                 <MoreTile icon="palette" label="Mat & sleeves" onClick={() => setMatOpen(true)} />
-                                <MoreTile icon="piles" label="Shared pile" onClick={() => socket.emit('createPile', {})} />
+                                <MoreTile icon="piles" label="Shared pile" onClick={() => newPile(false)} />
                             </MoreGroup>
                         )}
                         <MoreGroup title="Game">
@@ -896,6 +943,7 @@ function HelpOverlay({ touch, onClose }) {
         ['Graveyard · exile · hand · library', 'Del · X · H · L (Shift+L = bottom)'],
         ['Counters', '+ / − on the card under the cursor'],
         ['Pile up · spread out', 'G · Shift+G'],
+        ['Shared piles', 'Right-click the felt → new pile here · drag cards on/off · Shift+drag moves the pile'],
         ['Draw', 'C (Shift+C face-down) · double-click your library · drag it to your hand'],
         ['Untap all · end turn · undo', 'U · Ctrl+Enter · Ctrl+Z'],
         ['Draw on the table', 'P (Esc to stop) — arrows, circles, notes everyone sees'],

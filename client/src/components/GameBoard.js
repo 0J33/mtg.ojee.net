@@ -1607,14 +1607,15 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
             />
             )}
 
-            {/* Shared piles — floating toggle + slide-in panel */}
-            <PilesPanel
+            {/* Shared piles — floating toggle + slide-in panel. The 3d table
+                shows them on the felt instead. */}
+            {!tt3d && <PilesPanel
                 piles={gameState.piles || []}
                 players={gameState.players}
                 userId={user.id}
                 spectating={isSpectator}
                 onMaximizeCard={setMaximizedCard}
-            />
+            />}
 
             {/* Chat — always rendered, collapsible */}
             <Chat
