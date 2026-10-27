@@ -8,7 +8,7 @@ import { cardBackTexture, matTexture } from './engine/textures';
 import CardObject from './CardObject';
 import PileObject from './PileObject';
 import {
-    CARD_W, CARD_H, MAT_W, MAT_D, ZONE_SLOTS, ZONE_LABELS,
+    CARD_W, CARD_H, MAT_W, MAT_D, ZONE_SLOTS, ZONE_LABELS, ZONE_X, SLOT_W, SLOT_H,
     tableLayout, matToWorld, worldToMat, seatAt, inBattlefield,
 } from './layout';
 
@@ -165,7 +165,10 @@ export default class TableView {
         }
         m.key = key;
         const old = m.mesh.material.map;
-        m.mesh.material.map = matTexture({ preset: mat.preset, image: mat.image, name: p.username, zones }, () => this.engine.invalidate());
+        m.mesh.material.map = matTexture({
+            preset: mat.preset, image: mat.image, name: p.username, zones,
+            w: MAT_W, d: MAT_D, slot: { w: SLOT_W, h: SLOT_H }, divider: ZONE_X - SLOT_W / 2 - 1.4,
+        }, () => this.engine.invalidate());
         m.mesh.material.needsUpdate = true;
         old?.dispose();
         m.mesh.position.set(seat.cx, 0.1, seat.cz);

@@ -8,11 +8,18 @@
 
 export const CARD_W = 6.3;
 export const CARD_H = 8.8;
-export const MAT_W = 84;
-export const MAT_D = 46;
+export const MAT_W = 90;
+export const MAT_D = 48;
 export const BF_X = 31;
 export const BF_Y = 21;
-export const ZONE_X = 37.5;
+// Pile slots: a card-sized outline (6.8 × 9.2) with a 2.8 cm margin to the
+// mat's edge and 1.6 cm between slots.
+export const SLOT_W = 6.8;
+export const SLOT_H = 9.2;
+const SLOT_MARGIN = 2.8;
+const SLOT_GAP = 1.6;
+export const ZONE_X = MAT_W / 2 - SLOT_MARGIN - SLOT_W / 2;
+const slotY = (i) => -MAT_D / 2 + SLOT_MARGIN + SLOT_H / 2 + i * (SLOT_H + SLOT_GAP);
 
 const GAP = 6;            // between neighbouring mats
 const CENTER_MIN = 28;    // shared space in the middle, at least
@@ -21,14 +28,14 @@ const RIM = 20;           // table beyond the hand fans
 
 // Mat-local slots for the piles. The right column is the library side.
 export const ZONE_SLOTS = {
-    library: { px: ZONE_X, py: -16.5 },
-    graveyard: { px: ZONE_X, py: -6.5 },
-    exile: { px: ZONE_X, py: 3.5 },
-    foretell: { px: ZONE_X, py: 13.5 },
-    commandZone: { px: -ZONE_X, py: -16.5 },
-    companions: { px: -ZONE_X, py: -6.5 },
-    sideboard: { px: -ZONE_X, py: 3.5 },
-    emblems: { px: -ZONE_X, py: 13.5 },
+    library: { px: ZONE_X, py: slotY(0) },
+    graveyard: { px: ZONE_X, py: slotY(1) },
+    exile: { px: ZONE_X, py: slotY(2) },
+    foretell: { px: ZONE_X, py: slotY(3) },
+    commandZone: { px: -ZONE_X, py: slotY(0) },
+    companions: { px: -ZONE_X, py: slotY(1) },
+    sideboard: { px: -ZONE_X, py: slotY(2) },
+    emblems: { px: -ZONE_X, py: slotY(3) },
 };
 
 export const ZONE_LABELS = {

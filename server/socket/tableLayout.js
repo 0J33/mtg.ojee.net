@@ -6,8 +6,8 @@
 
 const CARD_W = 6.3;
 const CARD_H = 8.8;
-const MAT_W = 84;
-const MAT_D = 46;
+const MAT_W = 90;
+const MAT_D = 48;
 // Battlefield area inside the mat (the zone columns sit outside it).
 const BF_X = 31;   // |px| <= BF_X
 const BF_Y = 21;   // |py| <= BF_Y

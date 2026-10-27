@@ -87,7 +87,7 @@ client/src/tabletop/
   across a long table; 3–8 sit around a round one whose radius grows with the
   count so mats never overlap (inner edges form a regular polygon). the centre
   of the table is shared space: the stack, shared piles, dice.
-* **mat** (72×40 cm, player-local frame: +x right, +y toward the centre):
+* **mat** (90×48 cm, player-local frame: +x right, +y toward the centre):
   battlefield fills most of it; library / graveyard / exile column on the
   right, command zone (and companion / sideboard / foretell / emblems when
   non-empty) on the left. your hand floats off the mat's near edge — for

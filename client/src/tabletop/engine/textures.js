@@ -151,12 +151,15 @@ function finish(c, { repeat = false, aniso = 8, srgb = true } = {}) {
     return t;
 }
 
-function noise(ctx, w, h, amount, alpha = 1) {
+// Grain on the colour channels only — transparent pixels (a mat's rounded
+// corners) must stay transparent.
+function noise(ctx, w, h, amount) {
     const img = ctx.getImageData(0, 0, w, h);
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
+        if (!d[i + 3]) continue;
         const n = (Math.random() - 0.5) * amount;
-        d[i] += n; d[i + 1] += n; d[i + 2] += n; d[i + 3] = 255 * alpha;
+        d[i] += n; d[i + 1] += n; d[i + 2] += n;
     }
     ctx.putImageData(img, 0, 0);
 }
@@ -358,16 +361,20 @@ export const MAT_PRESETS = {
 
 // A mat: preset colour field, zone outlines, the owner's name engraved
 // along the near edge. Drawn at 10px per cm.
-export function matTexture({ preset, name, zones, image }, onUpdate) {
+export function matTexture({ preset, name, zones, image, w = 90, d = 48, slot = { w: 6.8, h: 9.2 }, divider }, onUpdate) {
     const P = MAT_PRESETS[preset] || MAT_PRESETS.midnight;
     // Laid out at 10px per cm, drawn at 1.5× so small labels stay crisp.
-    const W = 840, H = 460, K = 1.5;
+    const W = w * 10, H = d * 10, K = 1.5;
+    const toX = (px) => (px + w / 2) * 10, toY = (py) => (d / 2 - py) * 10;
     const c = canvas(W * K, H * K), x = c.getContext('2d');
     const draw = (img) => {
         x.setTransform(K, 0, 0, K, 0, 0);
         x.clearRect(0, 0, W, H);
         x.save(); roundRect(x, 0, 0, W, H, 18); x.clip();
         if (img) {
+            // Base colour first: a transparent image (a logo, a cut-out)
+            // still sits on a solid mat.
+            x.fillStyle = P.base; x.fillRect(0, 0, W, H);
             const s = Math.max(W / img.width, H / img.height);
             x.drawImage(img, (W - img.width * s) / 2, (H - img.height * s) / 2, img.width * s, img.height * s);
             x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(0, 0, W, H);
@@ -393,31 +400,44 @@ export function matTexture({ preset, name, zones, image }, onUpdate) {
         roundRect(x, 6, 6, W - 12, H - 12, 14); x.stroke();
         x.globalAlpha = 0.25; x.lineWidth = 1.5;
         roundRect(x, 14, 14, W - 28, H - 28, 10); x.stroke();
-        // Zone slots (mat-local cm → px: x' = (px + 42) * 10, y' = (23 - py) * 10).
-        x.globalAlpha = 0.35; x.setLineDash([8, 6]); x.lineWidth = 2;
-        x.font = '600 13px Cinzel, Georgia, serif'; x.textAlign = 'center'; x.fillStyle = P.line;
-        for (const z of zones || []) {
-            const cx = (z.px + 42) * 10, cy = (23 - z.py) * 10;
-            roundRect(x, cx - 34, cy - 46, 68, 92, 6); x.stroke();
+        // Faint rule between the battlefield and the pile columns.
+        if (divider) {
+            x.globalAlpha = 0.18; x.lineWidth = 1.5;
+            for (const sx of [-divider, divider]) {
+                x.beginPath(); x.moveTo(toX(sx), 26); x.lineTo(toX(sx), H - 26); x.stroke();
+            }
+        }
+        // Zone slots: card-sized dashed outlines on a faint dark backing, so
+        // they read on any mat — bright, busy or oddly coloured.
+        const sw = slot.w * 10, sh = slot.h * 10;
+        x.globalAlpha = img ? 0.45 : 0.22; x.fillStyle = '#000';
+        for (const z of zones || []) { roundRect(x, toX(z.px) - sw / 2, toY(z.py) - sh / 2, sw, sh, 6); x.fill(); }
+        x.setLineDash([8, 6]);
+        for (const [col, lw, a] of [['#000', 4, img ? 0.5 : 0], [P.line, 2, img ? 0.8 : 0.35]]) {
+            if (!a) continue;
+            x.globalAlpha = a; x.strokeStyle = col; x.lineWidth = lw;
+            for (const z of zones || []) { roundRect(x, toX(z.px) - sw / 2, toY(z.py) - sh / 2, sw, sh, 6); x.stroke(); }
         }
         x.setLineDash([]);
+        x.strokeStyle = P.line;
+        x.font = '600 13px Cinzel, Georgia, serif'; x.textAlign = 'center'; x.fillStyle = P.line;
         // Labels shrink to fit inside their slot (60px of a 68px outline);
         // two-word labels can't wrap, so they just get smaller.
         x.globalAlpha = 0.6;
         x.textBaseline = 'middle';
+        const fitW = sw - 12;
         for (const z of zones || []) {
-            const cx = (z.px + 42) * 10, cy = (23 - z.py) * 10;
             const text = z.label.toUpperCase();
             let size = 12;
             x.font = `600 ${size}px Cinzel, Georgia, serif`;
-            const w = x.measureText(text).width;
-            if (w > 56) { size = Math.max(7, Math.floor(size * 56 / w)); x.font = `600 ${size}px Cinzel, Georgia, serif`; }
-            x.fillText(text, cx, cy);
+            const tw = x.measureText(text).width;
+            if (tw > fitW) { size = Math.max(7, Math.floor(size * fitW / tw)); x.font = `600 ${size}px Cinzel, Georgia, serif`; }
+            outlined(x, text, toX(z.px), toY(z.py), !!img);
         }
         x.textBaseline = 'alphabetic';
         // Name along the near edge.
-        x.globalAlpha = 0.5; x.font = '600 22px Cinzel, Georgia, serif';
-        x.fillText((name || '').toUpperCase().split('').join(' '), W / 2, H - 22);
+        x.globalAlpha = img ? 0.95 : 0.5; x.font = '600 22px Cinzel, Georgia, serif';
+        outlined(x, (name || '').toUpperCase().split('').join(' '), W / 2, H - 22, !!img);
         x.globalAlpha = 1;
     };
     let shown = null;
@@ -434,6 +454,19 @@ export function matTexture({ preset, name, zones, image }, onUpdate) {
         img.src = image;
     }
     return tex;
+}
+
+// Text that stays legible on a busy image: a dark halo under the fill.
+function outlined(x, text, cx, cy, strong) {
+    if (strong) {
+        const a = x.globalAlpha;
+        x.save();
+        x.globalAlpha = Math.min(1, a + 0.2);
+        x.strokeStyle = 'rgba(0,0,0,0.85)'; x.lineWidth = 5; x.lineJoin = 'round';
+        x.strokeText(text, cx, cy);
+        x.restore();
+    }
+    x.fillText(text, cx, cy);
 }
 
 // A short label as a sprite-ready canvas texture (counters, piles).
