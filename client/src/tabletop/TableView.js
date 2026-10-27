@@ -293,11 +293,15 @@ export default class TableView {
             fan.push(c);
         }
         const spread = Math.min(3.2, 38 / Math.max(1, n));
+        // Held like a real hand: an arc pivoting at the player's wrists, so
+        // the middle card is furthest out and the outer ones dip back toward
+        // them, each tilted outward (to the player's right on the right).
+        const tilt = Math.min(0.09, 0.9 / Math.max(1, n));
         fan.forEach((c, i) => {
             const k = i - (n - 1) / 2;
-            const w = matToWorld(seat, k * spread, -MAT_D / 2 - this.layout.handOffset + Math.abs(k) * 0.15);
+            const w = matToWorld(seat, k * spread, -MAT_D / 2 - this.layout.handOffset - k * k * tilt * 1.6);
             c.setData({ instanceId: c.id, hiddenFace: true, faceDown: true }, { backTex, owner: p.userId });
-            c.setGoal({ x: w.x, z: w.z, y: BASE_Y + 0.4 + i * 0.03, yaw: seat.theta + k * 0.045, flip: Math.PI, scale: 0.92 });
+            c.setGoal({ x: w.x, z: w.z, y: BASE_Y + 0.4 + i * 0.03, yaw: seat.theta - k * tilt, flip: Math.PI, scale: 0.92 });
         });
         this.handFans.set(p.userId, fan);
     }
