@@ -54,7 +54,6 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     const [dragging, setDragging] = useState(false);
     const [selectMode, setSelectMode] = useState(false);
     const [drawOn, setDrawOn] = useState(false);
-    const [drawHidden, setDrawHidden] = useState(false);
     const onPen = useCallback((pen) => viewRef.current?.setPen(pen), []);
     const moreRef = useRef(null);
     const moreBtnRef = useRef(null);
@@ -151,7 +150,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
     }, [selectedIds]);
 
     useEffect(() => { if (viewRef.current) viewRef.current.selectMode = selectMode; }, [selectMode]);
-    useEffect(() => { viewRef.current?.setDrawingsHidden(drawHidden); }, [drawHidden]);
+
 
     // Your saved mat follows you to every table.
     useEffect(() => {
@@ -394,7 +393,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
         if (zone === 'library') {
             if (!mine) return [{ label: `${owner.username}'s library: ${hit.count} cards`, onClick: () => {}, disabled: true }];
             return [
-                { label: 'Draw  (D)', onClick: () => { socket.emit('drawCards', { count: 1 }); sfx.play('draw'); } },
+                { label: 'Draw  (C)', onClick: () => { socket.emit('drawCards', { count: 1 }); sfx.play('draw'); } },
                 { label: 'Draw face-down', onClick: () => socket.emit('drawCards', { count: 1, faceDown: true }) },
                 { label: 'Draw X...', onClick: async () => { const n = await A.prompt('Draw how many?', '2'); if (n > 0) socket.emit('drawCards', { count: n }); } },
                 { divider: true },
@@ -445,7 +444,10 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             const v = viewRef.current;
             if (!v) return;
             const k = e.key.toLowerCase();
-            if (k.startsWith('arrow')) { v.keys.add(k); v.engine.invalidate(); e.preventDefault(); return; }
+            // Camera: WASD / arrows move, Q / E turn. Held keys, read each frame.
+            if (k.startsWith('arrow') || (!e.ctrlKey && !e.metaKey && !e.altKey && 'wasdqe'.includes(k) && k.length === 1)) {
+                v.keys.add(k); v.engine.invalidate(); e.preventDefault(); return;
+            }
             const A = aRef.current;
             if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (!isSpectator) A.undo(); return; }
             if ((e.ctrlKey || e.metaKey) && k === 'a') { e.preventDefault(); selectAllMine(); return; }
@@ -461,7 +463,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             if (k === 'p') { setDrawOn(d => !d); return; }
             if (k === 'escape') { setDrawOn(false); return; }
             switch (k) {
-                case 't': case 'q': case 'e': act('tap'); break;
+                case 't': act('tap'); break;
                 case 'f': act('flip'); break;
                 case 'delete': case 'backspace': e.preventDefault(); act('graveyard'); break;
                 case 'x': act('exile'); break;
@@ -470,7 +472,7 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
                 case '+': case '=': act('counter+'); break;
                 case '-': case '_': act('counter-'); break;
                 case 'g': act(e.shiftKey ? 'spread' : 'gather'); break;
-                case 'd': socket.emit('drawCards', { count: 1, ...(e.shiftKey ? { faceDown: true } : {}) }); sfx.play('draw'); break;
+                case 'c': socket.emit('drawCards', { count: 1, ...(e.shiftKey ? { faceDown: true } : {}) }); sfx.play('draw'); break;
                 case 'u': A.untapAll(); break;
                 default: break;
             }
@@ -727,8 +729,8 @@ export default function Tabletop({ gameState, user, isSpectator, isTouch, select
             )}
 
             {!isSpectator && (
-                <DrawTools enabled={drawOn} onToggle={() => setDrawOn(d => !d)}
-                    hidden={drawHidden} onToggleHidden={() => setDrawHidden(h => !h)} onPen={onPen} />
+                <DrawTools enabled={drawOn} onToggle={() => setDrawOn(d => !d)} onPen={onPen}
+                    onClear={(mine) => viewRef.current?.clearStrokes(mine)} />
             )}
 
             {pending && (
@@ -884,9 +886,9 @@ function HelpOverlay({ touch, onClose }) {
         return () => document.removeEventListener('keydown', k);
     }, [onClose]);
     const desk = [
-        ['Look around', 'Right-drag to turn · wheel to zoom · middle-drag or arrows to pan'],
+        ['Look around', 'Left-drag the felt or WASD / arrows to move · right-drag or Q / E to turn · wheel to zoom'],
         ['Your seat · whole table · a seat', 'V · O · 1–8 (or click a name)'],
-        ['Select', 'Click · Shift/Ctrl-click to add · drag on empty felt to box-select · Ctrl+A'],
+        ['Select', 'Click · Shift/Ctrl-click to add · middle-drag (or Shift+drag) to box-select · Ctrl+A'],
         ['Move', 'Drag — the whole selection moves together'],
         ['Play from hand', 'Drag a card onto the table or a pile · double-click to play it'],
         ['Tap / untap', 'Double-click · Space · T'],
@@ -894,7 +896,7 @@ function HelpOverlay({ touch, onClose }) {
         ['Graveyard · exile · hand · library', 'Del · X · H · L (Shift+L = bottom)'],
         ['Counters', '+ / − on the card under the cursor'],
         ['Pile up · spread out', 'G · Shift+G'],
-        ['Draw', 'D (Shift+D face-down) · double-click your library · drag it to your hand'],
+        ['Draw', 'C (Shift+C face-down) · double-click your library · drag it to your hand'],
         ['Untap all · end turn · undo', 'U · Ctrl+Enter · Ctrl+Z'],
         ['Draw on the table', 'P (Esc to stop) — arrows, circles, notes everyone sees'],
         ['Everything else', 'Right-click a card, pile, name or the felt'],

@@ -6,7 +6,8 @@ import { useVerticalDragPos, use2DDragPos } from '../utils';
 // The drawing controls of the 2d board (DrawingCanvas), for the 3d table:
 // the same pen tab on the left edge, the same toolbar, colours, brush size
 // and saved settings — the strokes just land on the felt instead of a
-// screen overlay. Reports the active pen to the table view.
+// screen overlay. Reports the active pen to the table view. (No "hide":
+// it only ever hid them for you, which reads as broken at a shared table.)
 
 const COLORS = [
     '#ff0000', '#ff4488', '#ff8800', '#ffcc00', '#ffff00',
@@ -16,7 +17,7 @@ const COLORS = [
 // Brush slider 1–12 (the 2d board's pixel radius) → stroke width on the felt, cm.
 const brushCm = (size) => 0.15 + size * 0.22;
 
-export default function DrawTools({ enabled, onToggle, hidden, onToggleHidden, onPen }) {
+export default function DrawTools({ enabled, onToggle, onPen, onClear }) {
     const toggleDrag = useVerticalDragPos('mtg_drawing_toggle_top');
     const toolbarDrag = use2DDragPos('mtg_drawing_toolbar_pos');
     const [color, setColor] = useState(() => {
@@ -60,11 +61,8 @@ export default function DrawTools({ enabled, onToggle, hidden, onToggleHidden, o
                     <div className="brush-size">
                         <input type="range" min={1} max={12} value={brushSize} onChange={e => setBrushSize(parseInt(e.target.value, 10))} />
                     </div>
-                    <button onClick={() => socket.emit('clearDrawings', { mine: true }, () => {})} className="small-btn">Clear Mine</button>
-                    <button onClick={() => socket.emit('clearDrawings', { mine: false }, () => {})} className="small-btn">Clear All</button>
-                    <button onClick={onToggleHidden} className="small-btn" title={hidden ? 'Show all drawings' : 'Hide all drawings (without erasing)'}>
-                        {hidden ? 'Show' : 'Hide'}
-                    </button>
+                    <button onClick={() => { onClear?.(true); socket.emit('clearDrawings', { mine: true }, () => {}); }} className="small-btn">Clear Mine</button>
+                    <button onClick={() => { onClear?.(false); socket.emit('clearDrawings', { mine: false }, () => {}); }} className="small-btn">Clear All</button>
                 </div>
             )}
             <button

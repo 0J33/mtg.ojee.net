@@ -108,16 +108,16 @@ client/src/tabletop/
 
 | do | how |
 |---|---|
-| look around | right-drag orbit · wheel zoom (to cursor) · middle-drag / WASD pan |
-| your seat / overview / someone's seat | `Space` · `O` · `1`–`8` (or click their nameplate) |
-| select | click · shift/ctrl-click add · drag on empty felt = box select · `Ctrl+A` |
+| look around | left-drag empty felt or WASD / arrows to move · right-drag or Q / E to turn · wheel zoom (to cursor) |
+| your seat / overview / someone's seat | `V` · `O` · `1`–`8` (or click their nameplate) |
+| select | click · shift/ctrl-click add · middle-drag (or shift+drag) = box select · `Ctrl+A` |
 | move | drag (the whole selection moves together, keeps its shape) |
 | play from hand | drag a card from the hand dock onto the table / a pile / a mat |
-| tap / untap | double-click · `T` · `Q`/`E` |
+| tap / untap | double-click · `Space` · `T` |
 | flip / transform | `F` (face-down ↔ up; DFCs transform) |
 | to graveyard / exile / hand / library top | `Del` · `X` · `H` · `L` |
 | counters | `+` / `-` on hovered card (+1/+1, or the counter it already has) |
-| draw | `D` (or drag from your library, or double-click it) |
+| draw | `C` (shift: face-down), or drag from your library, or double-click it |
 | untap all · end turn | `U` · `Ctrl+Enter` / the end-turn button |
 | undo | `Ctrl+Z` |
 | everything else | right-click (card, pile, felt, nameplate) |

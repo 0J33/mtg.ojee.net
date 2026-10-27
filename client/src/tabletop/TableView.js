@@ -341,26 +341,41 @@ export default class TableView {
 
     // ─── table drawings ───────────────────────────────────────────────
 
+    // The server's list wins. A stroke I just drew is kept until the server
+    // acknowledges it (an update sent before it arrived won't list it);
+    // after that, if the server drops it (cleared, erased), it goes.
     _syncStrokes(drawings) {
         const want = new Set();
         for (const st of drawings) {
             if (st.space !== 'table' || this.erasedStrokes.has(st.strokeId)) continue;
             want.add(st.strokeId);
-            if (!this.strokes.has(st.strokeId)) this._addStroke(st);
+            const have = this.strokes.get(st.strokeId);
+            if (have) have.userData.localUntil = 0;
+            else this._addStroke(st);
         }
         const now = performance.now();
         for (const [id, mesh] of this.strokes) {
             if (!want.has(id) && !(mesh.userData.localUntil > now)) this._removeStroke(id);
         }
+        this.engine.invalidate();
+    }
+
+    // Clear Mine / Clear All: gone from the screen now, not on the next update.
+    clearStrokes(mine) {
+        for (const [id, mesh] of [...this.strokes]) {
+            if (!mine || mesh.userData.stroke?.playerId === this.meId || mesh.userData.localUntil) this._removeStroke(id);
+        }
+        this.engine.invalidate();
     }
 
     _addStroke(st, { local = false } = {}) {
         if (this.strokes.has(st.strokeId)) this._removeStroke(st.strokeId);
         const mesh = ribbon(st.points, st.size || 0.5, st.color || '#d4af6f');
         if (!mesh) return;
-        mesh.userData = { stroke: st, localUntil: local ? performance.now() + 4000 : 0 };
+        mesh.userData = { stroke: local ? { ...st, playerId: this.meId } : st, localUntil: local ? performance.now() + 8000 : 0 };
         this.drawLayer.add(mesh);
         this.strokes.set(st.strokeId, mesh);
+
     }
 
     _removeStroke(id, remember = false) {
@@ -381,18 +396,13 @@ export default class TableView {
         this.engine.invalidate();
     }
 
-    setDrawingsHidden(hidden) {
-        this.drawLayer.visible = !hidden;
-        this.engine.invalidate();
-    }
-
     // The brush outline under the pointer while drawing: its real size on
     // the felt, in the pen colour (white for the eraser).
     _brushAt(clientX, clientY) {
         if (!this.pen) return;
         if (!this.brushRing) {
             this.brushRing = new THREE.Mesh(
-                new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2),
+                new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2),
                 new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }),
             );
             this.brushRing.renderOrder = 9;
@@ -405,6 +415,7 @@ export default class TableView {
         this.brushRing.position.set(pt.x, 0.16, pt.z);
         this.brushRing.scale.setScalar(r);
         this.brushRing.material.color.set(this.pen.mode === 'erase' ? '#ffffff' : this.pen.color);
+        this.brushRing.material.opacity = this.pen.mode === 'erase' ? 0.55 : 0.95;
         this.engine.invalidate();
     }
 
@@ -462,7 +473,12 @@ export default class TableView {
             points: g.points, color: this.pen.color, size: this.pen.size, space: 'table',
         };
         this._addStroke(stroke, { local: true });
-        this.socket.emit('drawStroke', stroke);
+        // Once the server has it, every later update includes it, so the
+        // grace period can end (updates on this socket arrive in order).
+        this.socket.emit('drawStroke', stroke, () => {
+            const m = this.strokes.get(stroke.strokeId);
+            if (m) m.userData.localUntil = 0;
+        });
         this.engine.invalidate();
     }
 
@@ -519,6 +535,8 @@ export default class TableView {
         const f = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0);
         const s = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
         if (f || s) { this.rig.nudge(f, s, dt); busy = true; }
+        const turn = (k.has('e') ? 1 : 0) - (k.has('q') ? 1 : 0);
+        if (turn) { this.rig.orbit(turn * 1.6 * dt, 0); busy = true; }
         if (this.drag) busy = this._dragFrame() || busy;
         for (const c of this.cards.values()) if (c.update(dt)) busy = true;
         for (const p of this.piles.values()) if (p.update(dt)) busy = true;
@@ -681,7 +699,12 @@ export default class TableView {
         if (e.pointerType === 'touch') return this._touchDown(e);
         const hit = this.pick(e.clientX, e.clientY);
         if (e.button === 2) { this.gesture = { kind: 'rmb', hit, sx: e.clientX, sy: e.clientY, moved: false }; return; }
-        if (e.button === 1) { e.preventDefault(); this.gesture = { kind: 'pan' }; return; }
+        // Middle button: drag a selection box (from anywhere, even over cards).
+        if (e.button === 1) {
+            e.preventDefault();
+            this.gesture = { kind: 'boxPress', sx: e.clientX, sy: e.clientY, additive: e.shiftKey || e.ctrlKey || e.metaKey, hit };
+            return;
+        }
         if (e.button !== 0) return;
         if (this.pen) { this._drawStart(e); return; }
         this._primaryDown(e, hit, { additive: e.shiftKey || e.ctrlKey || e.metaKey });
@@ -699,7 +722,9 @@ export default class TableView {
         } else if (hit.kind === 'pile' && !this.isSpectator) {
             this.gesture = { kind: 'pilePress', hit, sx: e.clientX, sy: e.clientY };
         } else {
-            const box = !this.touch || this.selectMode;
+            // Empty felt: drag moves the camera. Box select is the middle
+            // button, Shift+drag, or the touch "Box select" toggle.
+            const box = this.touch ? this.selectMode : e.shiftKey;
             this.gesture = { kind: box ? 'boxPress' : 'panPress', sx: e.clientX, sy: e.clientY, additive, hit };
         }
     }
@@ -771,7 +796,7 @@ export default class TableView {
         } else if (g.kind === 'box') {
             this._finishBox(g, e.clientX, e.clientY);
             this.cb.onBox?.(null);
-        } else if (g.kind === 'boxPress') {
+        } else if (g.kind === 'boxPress' || g.kind === 'panPress') {
             if (!g.additive) this.clearSelection();
         }
     }
@@ -1205,6 +1230,7 @@ export default class TableView {
         this._liveTimer = now;
         const pt = clientX != null ? this.tablePoint(clientX, clientY) : null;
         const msg = { x: pt?.x ?? null, z: pt?.z ?? null, ...(extra || {}) };
+        if (this.pen) msg.pen = { c: this.pen.mode === 'erase' ? '#ffffff' : this.pen.color, s: this.pen.mode === 'erase' ? this._eraseRadius() * 2 : this.pen.size };
         if (this.drag) {
             msg.drag = this.drag.items.map(it => ({
                 id: this.drag.back && this.drag.fromZone !== 'graveyard' ? null : it.id,
@@ -1227,6 +1253,7 @@ export default class TableView {
         r.color = msg.color;
         r.isSpectator = msg.isSpectator;
         r.tx = msg.x; r.tz = msg.z;
+        setRemotePen(r, msg.pen);
         r.seenAt = performance.now();
         if (msg.x == null) r.hidden = true; else r.hidden = false;
         // Release whatever they were holding.
@@ -1343,6 +1370,7 @@ export default class TableView {
     }
 
     dispose() {
+        this.disposed = true;
         const el = this.engine.renderer.domElement;
         el.removeEventListener('pointerdown', this._onDown);
         window.removeEventListener('pointermove', this._onMove);
@@ -1403,4 +1431,27 @@ function ribbon(points, width, color) {
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }));
     mesh.renderOrder = 1;
     return mesh;
+}
+
+// Another player drawing: their cursor becomes a solid dot of their pen.
+function setRemotePen(r, pen) {
+    const valid = pen && typeof pen.c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(pen.c) && isFinite(pen.s);
+    if (!valid) {
+        if (r.penDot) r.penDot.visible = false;
+        r.cursor.children.forEach(ch => { if (ch !== r.penDot) ch.visible = true; });
+        return;
+    }
+    if (!r.penDot) {
+        r.penDot = new THREE.Mesh(
+            new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: pen.c, transparent: true, opacity: 0.95, depthTest: false, toneMapped: false }),
+        );
+        r.penDot.renderOrder = 9;
+        r.cursor.add(r.penDot);
+    }
+    r.cursor.children.forEach(ch => { ch.visible = ch === r.penDot; });
+    r.penDot.visible = true;
+    r.penDot.material.color.set(pen.c);
+    r.penDot.material.opacity = pen.c.toLowerCase() === '#ffffff' ? 0.55 : 0.95;
+    r.penDot.scale.setScalar(Math.max(0.3, Math.min(4, pen.s / 2)));
 }

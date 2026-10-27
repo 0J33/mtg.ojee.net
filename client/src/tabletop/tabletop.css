@@ -194,7 +194,7 @@
 .tt-life {
     position: absolute; left: 10px; bottom: 12px; z-index: 15;
     display: grid; grid-template-columns: 44px auto 44px 30px; align-items: center;
-    padding: 6px; gap: 2px;
+    padding: 6px 8px 6px 6px; gap: 2px;
 }
 .tt-life button {
     height: 44px; background: transparent; border: 1px solid #3a3a3a; border-radius: 2px;
@@ -377,8 +377,13 @@
 .tt-matstatus.error { border-color: rgba(216, 128, 128, 0.6); color: var(--red); }
 .tt-matstatus.busy { color: var(--ash); font-style: italic; }
 
-.tt-life .tt-life-more { font-size: 1.1rem; border-color: transparent; color: var(--smoke); }
-.tt-life .tt-life-more:hover { color: var(--gold-lit); border-color: var(--line); }
+.tt-life .tt-life-more {
+    width: 30px; height: 44px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.2rem; line-height: 1; letter-spacing: 0;
+    color: var(--ash);
+}
+.tt-life .tt-life-more:hover { color: var(--gold-lit); border-color: var(--gold); }
 
 /* seat strip: the whole-table button heads the list */
 .tt-seat.tt-seat-overview { grid-template-columns: 14px 1fr; color: var(--ash); border-left-color: transparent; }

@@ -1345,6 +1345,11 @@ module.exports = function registerSocketHandlers(io) {
                 })).filter(d => d.x !== null && d.z !== null);
             }
             if (msg.end) out.end = true;
+            // Drawing: their cursor shows as a dot of their pen.
+            if (msg.pen && typeof msg.pen.c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(msg.pen.c)) {
+                const sz = num(msg.pen.s);
+                if (sz !== null) out.pen = { c: msg.pen.c, s: Math.max(0.1, Math.min(8, sz)) };
+            }
             const player = getPlayerInRoom(room, currentUserId);
             const spec = getSpectatorInRoom(room, currentUserId);
             out.username = (player || spec)?.username || 'Someone';
@@ -2485,7 +2490,7 @@ module.exports = function registerSocketHandlers(io) {
         });
 
         // ─── DRAWING ────────────────────────────────────────────────────
-        socket.on('drawStroke', ({ strokeId, points, color, size, aspectRatio, space }) => {
+        socket.on('drawStroke', ({ strokeId, points, color, size, aspectRatio, space }, callback) => {
             const room = getRoom(currentRoom);
             if (!room) return;
 
@@ -2503,6 +2508,7 @@ module.exports = function registerSocketHandlers(io) {
                 const stroke = { strokeId: typeof strokeId === 'string' ? strokeId.slice(0, 64) : uuidv4(), playerId: currentUserId, points: pts, color: col, size: sz, space: 'table' };
                 room.drawings.push(stroke);
                 broadcastToRoom(io, room, 'newStroke', stroke, socket.id);
+                if (typeof callback === 'function') callback({ ok: true });
                 return;
             }
 
