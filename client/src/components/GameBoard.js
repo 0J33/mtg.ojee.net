@@ -29,6 +29,8 @@ import { useDialog } from './Dialog';
 import { useEscapeKey, useIsTouchDevice, parseGameValue, fmtNum, isInfinite, INFINITE, useOutsideClose } from '../utils';
 import { VERSION } from '../version';
 import * as sfx from '../sfx';
+import Tabletop from '../tabletop/Tabletop';
+import { webglAvailable, defaultBoardMode, BOARD_MODE_KEY } from '../tabletop/boardMode';
 
 // Format milliseconds as M:SS or H:MM:SS
 function fmtTimer(ms) {
@@ -43,6 +45,16 @@ function fmtTimer(ms) {
 export default function GameBoard({ user, gameState, setGameState, roomCode, isSpectator, onLeave, revealedCard, onDismissReveal, revealedHand, onDismissRevealedHand }) {
     const dialog = useDialog();
     const isTouch = useIsTouchDevice();
+    // '3d' = the tabletop, '2d' = the classic board. Remembered per device.
+    const [boardMode, setBoardMode] = useState(defaultBoardMode);
+    const tt3d = boardMode === '3d';
+    const toggleBoardMode = useCallback(() => {
+        setBoardMode(m => {
+            const next = m === '3d' ? '2d' : '3d';
+            try { localStorage.setItem(BOARD_MODE_KEY, next); } catch (_) {}
+            return next;
+        });
+    }, []);
 
     // ─── Optimistic update helpers ──────────────────────────────────
     // Apply a mutation to local gameState immediately so the UI responds
@@ -1080,8 +1092,81 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
         socket.emit('setAvatarColor', { color: preferred });
     }, [me?.userId, me?.avatarColor]);
 
+    // Everything the 3d table's hud needs from this shell. The modals and
+    // socket listeners all stay here; the tabletop only asks for them.
+    const tabletopActions = {
+        maximize: setMaximizedCard,
+        nextTurn: handleNextTurn,
+        untapAll: handleUntapAll,
+        undo: handleUndo,
+        mulligan: handleMulligan,
+        rollFirst: handleRollForFirstPlayer,
+        startGame: handleStartGame,
+        loadDeck: handleLoadDeck,
+        viewDeck: handleViewDeck,
+        scry: handleScry,
+        tutor: handleTutor,
+        viewLibrary: handleViewLibrary,
+        playerMenu: handlePlayerContextMenu,
+        openSearch: setShowSearch,
+        openDice: () => setShowDicePicker(true),
+        openCustom: () => setCustomCardModal(true),
+        openSettings: () => setSettingsModalOpen(true),
+        openGuide: () => setGuideOpen(true),
+        openDraft: () => setDraftSetupOpen(true),
+        openBracket: () => setBracketOpen(true),
+        hasBracket: !!gameState?.draftState?.tournament,
+        openMulliganBottom: () => setMulliganBottomOpen(true),
+        leave: onLeave,
+        toggle2d: toggleBoardMode,
+        prompt: async (msg, def) => { const v = await dialog.prompt(msg, def); const n = parseInt(v, 10); return isNaN(n) ? 0 : n; },
+        copyInvite: async () => {
+            const code = roomCode || gameState.roomCode;
+            if (!roomCodeRevealed) { setRoomCodeRevealed(true); return; }
+            try {
+                await navigator.clipboard?.writeText(`${window.location.origin}/invite/${code}`);
+                setRoomCodeCopied(true);
+                setTimeout(() => setRoomCodeCopied(false), 1500);
+            } catch (_) {}
+        },
+        roomCodeLabel: roomCodeCopied ? 'Link copied' : roomCodeRevealed ? (roomCode || gameState.roomCode) : '••••••',
+        isHost,
+        canMulligan,
+        hasRolled,
+        myRoll,
+        rollCount,
+        turnElapsed,
+        gameElapsed,
+        pendingAction,
+        startPending: setPendingAction,
+        resolvePendingCard,
+        resolvePendingPlayer,
+        counterModal: setCounterModalCard,
+        noteEditor: setNoteEditor,
+        cardFieldEditor: handleShowCardFieldEditor,
+        cloneCard: handleCloneCard,
+        takeControl: handleTakeControl,
+        castFromZone: handleCastFromZone,
+        foretell: handleForetell,
+        castForetold: handleCastForetold,
+        optimisticUpdateCard,
+        optimisticUpdatePlayer,
+    };
+
     return (
-        <div ref={gameBoardRef} className={`game-board ${compactMode ? 'compact-mode' : ''}`}>
+        <div ref={gameBoardRef} className={`game-board ${compactMode && !tt3d ? 'compact-mode' : ''} ${tt3d ? 'tt-mode-on' : ''}`}>
+            {tt3d && (
+                <Tabletop
+                    gameState={gameState}
+                    user={user}
+                    isSpectator={isSpectator}
+                    isTouch={isTouch}
+                    selectedIds={selectedIds}
+                    onSelectionChange={setSelectedIds}
+                    a={tabletopActions}
+                />
+            )}
+            {!tt3d && (<>
             {/* Top bar */}
             <div className="game-topbar">
                 <div className="topbar-left">
@@ -1263,6 +1348,9 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
                         </div>
                     )}
                     <div className="topbar-group topbar-utils">
+                        {webglAvailable() && (
+                            <button onClick={toggleBoardMode} className="small-btn primary-btn" title="Switch to the 3d table">3D</button>
+                        )}
                         <SoundToggleButton />
                         <button onClick={() => setSettingsModalOpen(true)} className="topbar-icon-btn" title="Game settings">
                             <Icon name="settings" size={16} />
@@ -1423,6 +1511,7 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
                     return orderedPlayers.map(p => renderPlayer(p, gameState.players.indexOf(p)));
                 })()}
             </div>
+            </>)}
 
             {/* Selection action bar — hidden for spectators, since all the
                 actions it exposes mutate shared state and the server would
@@ -1488,6 +1577,7 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
             {/* Drawing overlay — spectators see everyone's strokes but can't
                 draw. Pass a no-op toggle + forced-off enabled so the canvas is
                 purely read-only and the toggle button is hidden by CSS below. */}
+            {!tt3d && (
             <DrawingCanvas
                 drawings={gameState.drawings}
                 enabled={!isSpectator && drawingEnabled}
@@ -1513,6 +1603,7 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
                     });
                 }}
             />
+            )}
 
             {/* Shared piles — floating toggle + slide-in panel */}
             <PilesPanel
@@ -1543,7 +1634,7 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
             {/* Live cursor overlay — only rendered for eligible (non-touch +
                 non-compact) viewers. Incoming events are still received by
                 everyone but the component won't mount outside eligibility. */}
-            {cursorsEligible && (
+            {cursorsEligible && !tt3d && (
                 <Cursors containerRef={gameBoardRef} currentUserId={user.id} players={gameState.players} />
             )}
 
@@ -1856,7 +1947,7 @@ export default function GameBoard({ user, gameState, setGameState, roomCode, isS
             {/* Touch mode buttons — fixed at bottom-left on touch devices.
                 Always rendered (not gated by gameStarted) so they never
                 disappear during state transitions. */}
-            {isTouch && !isSpectator && (
+            {isTouch && !isSpectator && !tt3d && (
                 <div className="touch-mode-btns">
                     <button
                         className={`touch-mode-btn ${touchInteractMode === 'select' ? 'active' : ''}`}

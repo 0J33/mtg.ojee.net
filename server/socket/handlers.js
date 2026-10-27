@@ -5,6 +5,7 @@ const {
     pushUndo, popUndo, restoreSnapshot, appendChatMessage, INFINITE,
 } = require('./gameState');
 const lobby = require('./lobby');
+const { clampPos, ensurePlacements, sanitizeMat } = require('./tableLayout');
 
 // Returns true if `p` is eliminated (dead). Mirrors the client's logic:
 // zero/negative life, 21+ commander damage from any source, 10+ poison,
@@ -101,6 +102,13 @@ function tickSuspendCounters(room, incomingPlayer) {
     return ready;
 }
 
+// Highest zIndex on any battlefield, so a dropped card lands on top.
+function topZIndex(room) {
+    let m = 0;
+    for (const p of room.players) for (const c of p.zones.battlefield || []) m = Math.max(m, c.zIndex || 0);
+    return m;
+}
+
 // Clamp a user-supplied value to a sane range. Supports the "∞" sentinel so
 // combo players can express an effectively-infinite resource without triggering
 // JSON serialization issues. Negative values are allowed because life totals
@@ -146,6 +154,7 @@ const SNAPSHOT_EVENTS = new Set([
     'mulliganBottom', 'takeControl',
     'setHandSizeEnforce', 'setSharedTeamLife',
     'createPile', 'deletePile', 'renamePile', 'shufflePile', 'setPilePrivate',
+    'placeCards', 'setMat',
 ]);
 
 // Auto-save interval
@@ -240,6 +249,8 @@ function broadcastRoomStateImmediate(io, room) {
     // Cancel any pending debounce for this room so we don't double-send.
     const pending = pendingBroadcasts.get(room.roomCode);
     if (pending) { clearTimeout(pending); pendingBroadcasts.delete(room.roomCode); }
+    // Every battlefield card needs a table position before anyone draws it.
+    ensurePlacements(room);
     // Any change to a table (seats, decks, turns) refreshes the home screens' list.
     lobby.markPresence(room);
     lobby.lobbyChanged(io);
@@ -445,7 +456,7 @@ const SPECTATOR_ALLOWED_EVENTS = new Set([
     'sendChatMessage',
     // Cursor sharing is purely visual / ephemeral, so spectators can take part
     // (they point at things while they chat). It's not in the mutation set.
-    'cursorMove',
+    'cursorMove', 'tableLive',
     // Spectator-specific features that don't mutate game state.
     'setSpectatorPerspective',
     'requestState',
@@ -874,7 +885,7 @@ module.exports = function registerSocketHandlers(io) {
             callback?.({ success: true, drawn });
         });
 
-        socket.on('moveCard', ({ instanceId, fromZone, toZone, targetPlayerId, x, y, faceDown, libraryPosition }, callback) => {
+        socket.on('moveCard', ({ instanceId, fromZone, toZone, targetPlayerId, x, y, px, py, faceDown, libraryPosition }, callback) => {
             const room = getRoom(currentRoom);
             if (!room) return callback?.({ error: 'Not in a room' });
 
@@ -902,6 +913,15 @@ module.exports = function registerSocketHandlers(io) {
                         card = pile.cards[idx];
                         cardIndex = idx;
                     }
+                }
+            } else if (fromZone === 'library' && instanceId === '__top') {
+                // The 3d table drags "the top card of my library" without the
+                // client ever knowing which card that is.
+                const me = getPlayerInRoom(room, currentUserId);
+                if (me && me.zones.library.length) {
+                    sourcePlayer = me;
+                    card = me.zones.library[0];
+                    cardIndex = 0;
                 }
             } else {
                 for (const p of room.players) {
@@ -961,7 +981,15 @@ module.exports = function registerSocketHandlers(io) {
             if (x !== undefined) card.x = x;
             if (y !== undefined) card.y = y;
             if (toZone !== 'battlefield') { card.x = 0; card.y = 0; }
-            if (faceDown !== undefined) card.faceDown = faceDown;
+            if (toZone === 'battlefield' && px !== undefined) {
+                const pos = clampPos(px, py);
+                card.px = pos ? pos.px : null;
+                card.py = pos ? pos.py : null;
+                if (pos) card.zIndex = topZIndex(room) + 1;
+            } else if (toZone !== 'battlefield') {
+                card.px = null; card.py = null;
+            }
+            if (faceDown !== undefined) card.faceDown = !!faceDown;
             // Any non-battlefield zone implies the card isn't "in play" so
             // it shouldn't be tapped. The command zone in particular has
             // historically confused players because commanders carry their
@@ -993,7 +1021,7 @@ module.exports = function registerSocketHandlers(io) {
             }
 
             addAndBroadcastAction(io, room, currentUserId, 'moveCard', {
-                cardName: card.name,
+                cardName: (card.faceDown && toZone !== 'graveyard') ? 'a face-down card' : card.name,
                 fromZone: sourcePile ? `pile:${sourcePile.name}` : fromZone,
                 toZone: targetPile ? `pile:${targetPile.name}` : toZone,
                 fromPlayer: sourcePlayer?.username || '',
@@ -1250,6 +1278,81 @@ module.exports = function registerSocketHandlers(io) {
             addAndBroadcastAction(io, room, currentUserId, 'toggleFaceDown', { cardName: card.faceDown ? '(face-down card)' : card.name });
             broadcastRoomState(io, room);
             callback?.({ success: true });
+        });
+
+        // ─── 3D TABLE ───────────────────────────────────────────────────
+        // A drop on the table: one or more battlefield cards get new mat
+        // positions (and optionally a new controller's mat). One undo step.
+        socket.on('placeCards', ({ moves, targetPlayerId } = {}, callback) => {
+            const room = getRoom(currentRoom);
+            if (!room) return callback?.({ error: 'Not in a room' });
+            if (!Array.isArray(moves) || moves.length === 0 || moves.length > 200) return callback?.({ error: 'Bad moves' });
+            const target = targetPlayerId ? getPlayerInRoom(room, targetPlayerId) : null;
+            if (targetPlayerId && !target) return callback?.({ error: 'Target not found' });
+            let z = topZIndex(room);
+            let changedController = 0;
+            for (const m of moves) {
+                if (!m || typeof m.instanceId !== 'string') continue;
+                const pos = clampPos(m.px, m.py);
+                if (!pos) continue;
+                for (const p of room.players) {
+                    const idx = p.zones.battlefield.findIndex(c => c.instanceId === m.instanceId);
+                    if (idx === -1) continue;
+                    const card = p.zones.battlefield[idx];
+                    card.px = pos.px;
+                    card.py = pos.py;
+                    card.zIndex = ++z;
+                    if (target && target !== p) {
+                        p.zones.battlefield.splice(idx, 1);
+                        target.zones.battlefield.push(card);
+                        changedController++;
+                    }
+                    break;
+                }
+            }
+            if (changedController) {
+                addAndBroadcastAction(io, room, currentUserId, 'moveCard', {
+                    cardName: changedController === 1 ? 'a permanent' : `${changedController} permanents`,
+                    fromZone: 'battlefield', toZone: 'battlefield', fromPlayer: '', toPlayer: target.username,
+                });
+            }
+            broadcastRoomState(io, room);
+            callback?.({ success: true });
+        });
+
+        // Live presence: where my cursor is on the table and what I'm
+        // carrying. Pure relay, never stored. Cards from a hidden zone go out
+        // as backs only (the client sends no identity for them).
+        socket.on('tableLive', (msg) => {
+            const room = getRoom(currentRoom);
+            if (!room || !msg || typeof msg !== 'object') return;
+            const num = (v) => (typeof v === 'number' && isFinite(v) ? Math.max(-500, Math.min(500, Math.round(v * 10) / 10)) : null);
+            const x = num(msg.x), z = num(msg.z);
+            const out = { userId: currentUserId, x, z, ts: Date.now() };
+            if (Array.isArray(msg.drag)) {
+                out.drag = msg.drag.slice(0, 60).map(d => ({
+                    id: typeof d?.id === 'string' ? d.id.slice(0, 64) : null,
+                    x: num(d?.x), z: num(d?.z), r: num(d?.r) || 0,
+                    back: !!d?.back,
+                })).filter(d => d.x !== null && d.z !== null);
+            }
+            if (msg.end) out.end = true;
+            const player = getPlayerInRoom(room, currentUserId);
+            const spec = getSpectatorInRoom(room, currentUserId);
+            out.username = (player || spec)?.username || 'Someone';
+            out.color = player?.avatarColor || '#b0b0b0';
+            out.isSpectator = !player;
+            broadcastToRoom(io, room, 'tableLive', out, socket.id);
+        });
+
+        socket.on('setMat', (input, callback) => {
+            const room = getRoom(currentRoom);
+            if (!room) return callback?.({ error: 'Not in a room' });
+            const player = getPlayerInRoom(room, currentUserId);
+            if (!player) return callback?.({ error: 'Not in room' });
+            player.mat = sanitizeMat(input || {}, player.mat || {});
+            broadcastRoomState(io, room);
+            callback?.({ success: true, mat: player.mat });
         });
 
         socket.on('updateCardPosition', ({ instanceId, x, y, zIndex }) => {

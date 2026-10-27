@@ -1,0 +1,354 @@
+/* 3d table hud — DESIGN.md tokens: table-gold, felt blacks, Cinzel labels,
+   Garamond body. Everything floats over the canvas; nothing scrolls. */
+
+.tt-root {
+    --gold: #d4af6f;
+    --gold-lit: #e2c287;
+    --ink: #17120a;
+    --glass: rgba(14, 12, 10, 0.78);
+    --line: rgba(212, 175, 111, 0.28);
+    --bone: #e8e8e8;
+    --ash: #b0b0b0;
+    --smoke: #808080;
+    --red: #d88080;
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: #0b0a09;
+    color: var(--bone);
+    font-family: 'EB Garamond', Georgia, serif;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.tt-stage { position: absolute; inset: 0; }
+.tt-canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+.tt-root.picking .tt-stage { cursor: crosshair; }
+
+.tt-glass {
+    background: var(--glass);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* ─── top bar ───────────────────────────────────────────────── */
+.tt-top {
+    position: absolute;
+    top: 10px; left: 10px; right: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    pointer-events: none;
+    z-index: 20;
+}
+.tt-top > * { pointer-events: auto; }
+.tt-top-left, .tt-top-right {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px;
+    min-height: 44px;
+    flex-wrap: wrap;
+}
+.tt-logo { width: 24px; height: 24px; opacity: 0.9; }
+.tt-code {
+    font-family: Cinzel, serif; letter-spacing: 0.2em; font-size: 0.74rem;
+    background: transparent; color: var(--ash); border: 1px solid transparent; border-radius: 2px;
+    padding: 4px 6px; cursor: pointer;
+}
+.tt-code:hover { color: var(--gold); border-color: var(--line); }
+.tt-turn { display: inline-flex; align-items: center; gap: 8px; font-size: 1.02rem; padding: 0 4px; }
+.tt-turn b { font-family: Cinzel, serif; font-weight: 600; letter-spacing: 0.06em; font-size: 0.92rem; }
+.tt-turn-dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+.tt-timer { font-variant-numeric: tabular-nums; color: var(--ash); font-size: 0.95rem; }
+.tt-timer.dim { color: var(--smoke); }
+.tt-badge {
+    font-family: Cinzel, serif; font-size: 0.66rem; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--gold); border: 1px solid var(--line); padding: 3px 7px; border-radius: 2px;
+}
+
+.tt-btn {
+    font-family: Cinzel, serif; font-weight: 600; font-size: 0.74rem; letter-spacing: 0.14em; text-transform: uppercase;
+    background: rgba(255, 255, 255, 0.03); color: var(--bone);
+    border: 1px solid #3a3a3a; border-radius: 2px;
+    padding: 8px 12px; cursor: pointer; white-space: nowrap;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.tt-btn:hover:not(:disabled) { border-color: var(--gold); color: var(--gold-lit); }
+.tt-btn:disabled { opacity: 0.45; cursor: default; }
+.tt-btn.primary { background: var(--gold); color: var(--ink); border-color: var(--gold); }
+.tt-btn.primary:hover { background: var(--gold-lit); color: var(--ink); }
+.tt-btn.warn { border-color: var(--red); color: var(--red); }
+
+.tt-icon {
+    display: inline-flex; flex-direction: column; align-items: center; gap: 2px;
+    min-width: 44px; padding: 4px 6px;
+    background: transparent; border: 1px solid transparent; border-radius: 2px;
+    color: var(--ash); cursor: pointer;
+}
+.tt-icon span { font-family: Cinzel, serif; font-size: 0.56rem; letter-spacing: 0.12em; text-transform: uppercase; }
+.tt-icon:hover { color: var(--gold-lit); border-color: var(--line); }
+.tt-mode {
+    font-family: Cinzel, serif; font-weight: 600; font-size: 0.78rem; letter-spacing: 0.14em;
+    background: transparent; color: var(--gold); border: 1px solid var(--line); border-radius: 2px;
+    padding: 8px 10px; cursor: pointer;
+}
+.tt-mode:hover { background: rgba(212, 175, 111, 0.12); }
+
+.tt-more {
+    position: absolute; top: 58px; right: 0;
+    display: flex; flex-direction: column; min-width: 240px; padding: 6px;
+    z-index: 30;
+}
+.tt-more button {
+    text-align: left; background: transparent; border: 0; color: var(--bone);
+    font-family: 'EB Garamond', Georgia, serif; font-size: 1.02rem;
+    padding: 9px 12px; border-radius: 2px; cursor: pointer;
+}
+.tt-more button:hover:not(:disabled) { background: rgba(212, 175, 111, 0.1); color: var(--gold-lit); }
+.tt-more button:disabled { opacity: 0.4; }
+.tt-more button.danger { color: var(--red); }
+
+/* ─── seat strip ────────────────────────────────────────────── */
+.tt-seats {
+    position: absolute; left: 10px; top: 66px;
+    display: flex; flex-direction: column; gap: 4px;
+    z-index: 15;
+}
+.tt-seat {
+    --c: var(--gold);
+    display: grid; grid-template-columns: 10px 1fr auto auto; align-items: center; gap: 8px;
+    min-width: 168px; padding: 6px 10px;
+    background: var(--glass); border: 1px solid #2a2a2a; border-left: 3px solid var(--c);
+    border-radius: 3px; color: var(--bone); cursor: pointer; text-align: left;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    font-family: 'EB Garamond', Georgia, serif;
+}
+.tt-seat:hover { border-color: var(--line); border-left-color: var(--c); }
+.tt-seat.turn { box-shadow: 0 0 0 1px var(--gold), 0 0 18px rgba(212, 175, 111, 0.35); }
+.tt-seat.out { opacity: 0.45; text-decoration: line-through; }
+.tt-seat-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tt-seat-name { font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
+.tt-seat.me .tt-seat-name { color: var(--gold-lit); }
+.tt-seat-life { font-family: Cinzel, serif; font-weight: 600; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.tt-seat-hand {
+    font-size: 0.78rem; color: var(--smoke); border: 1px solid #3a3a3a; border-radius: 2px;
+    padding: 0 4px; min-width: 18px; text-align: center;
+}
+
+/* ─── nameplates on the table ───────────────────────────────── */
+.tt-plates { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.tt-plate {
+    --c: var(--gold);
+    position: absolute; left: 0; top: 0;
+    display: flex; align-items: center; gap: 7px;
+    padding: 4px 10px 4px 8px;
+    background: rgba(10, 9, 8, 0.82); border: 1px solid #2f2a22; border-radius: 999px;
+    pointer-events: auto; cursor: pointer; white-space: nowrap;
+    transform-origin: center;
+    will-change: transform;
+}
+.tt-plate.turn { border-color: var(--gold); box-shadow: 0 0 16px rgba(212, 175, 111, 0.45); }
+.tt-plate.away { opacity: 0.55; }
+.tt-plate.out { opacity: 0.4; }
+.tt-plate-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tt-plate-name { font-family: Cinzel, serif; font-size: 0.78rem; letter-spacing: 0.1em; color: var(--ash); }
+.tt-plate.me .tt-plate-name { color: var(--gold-lit); }
+.tt-plate-life { font-family: Cinzel, serif; font-weight: 600; font-size: 1.05rem; color: var(--bone); font-variant-numeric: tabular-nums; }
+.tt-plate-chip { font-size: 0.76rem; color: var(--red); border: 1px solid rgba(216, 128, 128, 0.4); border-radius: 2px; padding: 0 4px; }
+
+/* ─── remote cursors, box select ────────────────────────────── */
+.tt-cursors { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+.tt-rcursor {
+    --c: #fff;
+    position: absolute; left: 0; top: 0;
+    padding: 1px 7px 2px; margin: 10px 0 0 12px;
+    border-radius: 2px; background: var(--c); color: #111;
+    font-family: Cinzel, serif; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.08em;
+    white-space: nowrap; will-change: transform;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.tt-box {
+    position: absolute; display: none; z-index: 7; pointer-events: none;
+    border: 1px solid var(--gold); background: rgba(212, 175, 111, 0.1);
+}
+
+/* ─── your life ─────────────────────────────────────────────── */
+.tt-life {
+    position: absolute; left: 10px; bottom: 12px; z-index: 15;
+    display: grid; grid-template-columns: 44px auto 44px; align-items: center;
+    padding: 6px; gap: 2px;
+}
+.tt-life button {
+    height: 44px; background: transparent; border: 1px solid #3a3a3a; border-radius: 2px;
+    color: var(--bone); font-size: 1.5rem; line-height: 1; cursor: pointer;
+}
+.tt-life button:hover { border-color: var(--gold); color: var(--gold-lit); }
+.tt-life-num {
+    min-width: 70px; text-align: center;
+    font-family: Cinzel, serif; font-weight: 600; font-size: 2.1rem; color: var(--bone);
+    font-variant-numeric: tabular-nums; cursor: context-menu;
+}
+.tt-life-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; justify-content: center; max-width: 190px; }
+.tt-life-chips span { font-size: 0.78rem; color: var(--red); border: 1px solid rgba(216, 128, 128, 0.4); border-radius: 2px; padding: 0 5px; }
+
+/* ─── hand dock ─────────────────────────────────────────────── */
+.tt-hand-wrap {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    display: flex; justify-content: center;
+    pointer-events: none; z-index: 14;
+}
+.tt-hand {
+    position: relative; height: 128px; margin-bottom: -14px;
+    pointer-events: auto;
+    border-radius: 6px 6px 0 0;
+    transition: background 0.15s, box-shadow 0.15s;
+}
+.tt-hand.drop { background: rgba(212, 175, 111, 0.12); box-shadow: 0 0 0 1px var(--gold), 0 0 30px rgba(212, 175, 111, 0.25); }
+.tt-hand.empty {
+    width: 240px; height: 56px; margin-bottom: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-style: italic; color: var(--smoke);
+    border: 1px dashed #3a3a3a; border-radius: 4px; background: rgba(10, 9, 8, 0.5);
+}
+.tt-hand-count {
+    position: absolute; left: -30px; bottom: 40px;
+    font-family: Cinzel, serif; font-size: 0.8rem; color: var(--smoke);
+}
+.tt-hand-card {
+    position: absolute; bottom: 0;
+    aspect-ratio: 63 / 88;
+    border-radius: 5px; overflow: hidden;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.6);
+    transform-origin: 50% 120%;
+    transition: transform 0.14s ease-out, bottom 0.14s ease-out, box-shadow 0.14s, opacity 0.12s;
+    cursor: grab; touch-action: pan-x;
+    background: #1d1a16;
+}
+.tt-hand-card img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.tt-hand-card.lift { bottom: 44px; transform: none !important; box-shadow: 0 14px 30px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--gold); }
+.tt-hand-card.away { opacity: 0.25; }
+.tt-hand-card.nudge { box-shadow: 0 0 0 2px var(--gold), 0 0 18px rgba(212, 175, 111, 0.55); }
+.tt-hand-fd {
+    position: absolute; left: 0; right: 0; bottom: 6px; text-align: center;
+    font-family: Cinzel, serif; font-size: 0.6rem; letter-spacing: 0.12em; color: var(--gold);
+    text-shadow: 0 1px 3px #000;
+}
+.tt-hand-gen { display: flex; flex-direction: column; gap: 4px; padding: 8px; font-size: 0.8rem; height: 100%; border: 1px solid #4a3f30; }
+.tt-hand-gen span { color: var(--smoke); }
+
+/* ─── misc overlays ─────────────────────────────────────────── */
+.tt-pending {
+    position: absolute; top: 66px; left: 50%; transform: translateX(-50%); z-index: 25;
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 10px 8px 16px; background: var(--gold); color: var(--ink);
+    border-radius: 3px; font-size: 1.05rem; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+.tt-pending .tt-btn { background: var(--ink); color: var(--gold); border-color: var(--ink); }
+.tt-droptip {
+    position: absolute; top: 66px; left: 50%; transform: translateX(-50%); z-index: 24;
+    padding: 6px 14px; border-radius: 3px; background: var(--glass); border: 1px solid var(--line);
+    font-family: Cinzel, serif; font-size: 0.78rem; letter-spacing: 0.12em; color: var(--gold-lit);
+    pointer-events: none;
+}
+.tt-fps {
+    position: absolute; right: 12px; bottom: 12px; z-index: 30;
+    font: 12px ui-monospace, monospace; color: #9f9; background: rgba(0, 0, 0, 0.6); padding: 3px 6px; border-radius: 2px;
+}
+.tt-selectmode {
+    position: absolute; right: 10px; bottom: 110px; z-index: 16;
+    font-family: Cinzel, serif; font-size: 0.7rem; letter-spacing: 0.12em;
+    background: var(--glass); color: var(--ash); border: 1px solid #3a3a3a; border-radius: 3px; padding: 10px 12px;
+}
+.tt-selectmode.on { color: var(--ink); background: var(--gold); border-color: var(--gold); }
+
+/* zone browser, help, mat */
+.tt-zone-overlay { display: flex; align-items: center; justify-content: center; }
+.tt-zone {
+    width: min(980px, 94vw); max-height: 84vh; display: flex; flex-direction: column;
+    background: rgba(14, 12, 10, 0.96);
+}
+.tt-zone-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #2a2a2a; }
+.tt-zone-head h3 { flex: 1; margin: 0; font-family: Cinzel, serif; font-weight: 600; font-size: 1rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
+.tt-zone-head h3 span { color: var(--smoke); margin-left: 6px; }
+.tt-zone-head input, .tt-matmodal input {
+    background: #0c0c0c; border: 1px solid #3a3a3a; color: var(--bone); border-radius: 2px;
+    padding: 8px 10px; font-family: 'EB Garamond', Georgia, serif; font-size: 1rem; min-width: 0;
+}
+.tt-zone-grid {
+    overflow-y: auto; padding: 14px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px;
+}
+.tt-zone-card {
+    padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 6px; overflow: hidden;
+    aspect-ratio: 63 / 88; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+    transition: transform 0.1s, box-shadow 0.1s;
+}
+.tt-zone-card:hover { transform: translateY(-3px); box-shadow: 0 0 0 1px var(--gold), 0 8px 18px rgba(0, 0, 0, 0.7); }
+.tt-zone-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tt-zone-back { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #2a2018; color: var(--ash); font-size: 0.85rem; padding: 6px; text-align: center; }
+.tt-zone-empty { grid-column: 1 / -1; text-align: center; color: var(--smoke); font-style: italic; padding: 30px; }
+.tt-zone-foot { padding: 8px 14px; border-top: 1px solid #2a2a2a; color: var(--smoke); font-size: 0.9rem; font-style: italic; }
+
+.modal-overlay .tt-help, .modal-overlay .tt-matmodal {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(620px, 94vw); max-height: 88vh; overflow-y: auto; padding: 20px 22px;
+    background: rgba(14, 12, 10, 0.97);
+}
+.tt-help h3, .tt-matmodal h3 { margin: 0 0 14px; font-family: Cinzel, serif; font-weight: 600; font-size: 1.02rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--gold); }
+.tt-help dl { display: grid; grid-template-columns: minmax(150px, 34%) 1fr; gap: 8px 16px; margin: 0 0 14px; }
+.tt-help dt { font-family: Cinzel, serif; font-size: 0.74rem; letter-spacing: 0.1em; color: var(--ash); padding-top: 3px; }
+.tt-help dd { margin: 0; font-size: 1.02rem; }
+.tt-help-foot, .tt-note { color: var(--smoke); font-style: italic; font-size: 0.95rem; margin: 8px 0 14px; }
+.tt-field-label { font-family: Cinzel, serif; font-size: 0.68rem; letter-spacing: 0.16em; color: var(--ash); margin: 12px 0 8px; text-transform: uppercase; }
+.tt-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tt-swatches.small { grid-template-columns: repeat(9, 1fr); }
+.tt-swatch {
+    height: 54px; border: 1px solid #3a3a3a; border-radius: 3px; cursor: pointer;
+    display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px;
+    color: var(--ash); font-family: Cinzel, serif; font-size: 0.62rem; letter-spacing: 0.12em;
+}
+.tt-swatches.small .tt-swatch { height: 34px; align-items: center; padding: 0; font-size: 1rem; }
+.tt-swatch.on { box-shadow: 0 0 0 2px var(--gold); color: var(--gold-lit); }
+.tt-row { display: flex; gap: 8px; }
+.tt-row input { flex: 1; }
+
+/* GameBoard pieces that stay on screen in 3d mode */
+.tt-mode-on .selection-bar {
+    position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%);
+    z-index: 18; max-width: min(96vw, 1100px);
+    background: rgba(14, 12, 10, 0.86); border: 1px solid rgba(212, 175, 111, 0.28);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-radius: 4px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.tt-mode-on .pending-action-banner { display: none; }
+
+/* ─── phones ────────────────────────────────────────────────── */
+.tt-root.compact .tt-top { top: 6px; left: 6px; right: 6px; }
+.tt-root.compact .tt-top-left, .tt-root.compact .tt-top-right { padding: 4px; min-height: 40px; gap: 4px; }
+.tt-root.compact .tt-logo, .tt-root.compact .tt-code, .tt-root.compact .tt-timer.dim { display: none; }
+.tt-root.compact .tt-btn { padding: 9px 10px; font-size: 0.68rem; }
+.tt-root.compact .tt-seats {
+    top: auto; bottom: 108px; left: 6px; right: 6px;
+    flex-direction: row; overflow-x: auto; scrollbar-width: none;
+}
+.tt-root.compact .tt-seat { min-width: 0; grid-template-columns: 8px auto auto; padding: 6px 8px; }
+.tt-root.compact .tt-seat-hand { display: none; }
+.tt-root.compact .tt-seat-name { max-width: 70px; font-size: 0.9rem; }
+.tt-root.compact .tt-plate { padding: 2px 8px 2px 6px; }
+.tt-root.compact .tt-plate-chip { display: none; }
+.tt-root.compact .tt-life { left: auto; right: 6px; top: 56px; bottom: auto; grid-template-columns: 40px auto 40px; padding: 4px; }
+.tt-root.compact .tt-life-num { font-size: 1.5rem; min-width: 48px; }
+.tt-root.compact .tt-life button { height: 40px; }
+.tt-root.compact .tt-life-chips { display: none; }
+.tt-root.compact .tt-hand { height: 96px; margin-bottom: -6px; }
+.tt-root.compact .tt-hand-card.lift { bottom: 10px; }
+.tt-root.compact .tt-hand-count { display: none; }
+.tt-root.compact .tt-more { position: fixed; top: auto; bottom: 0; left: 0; right: 0; border-radius: 10px 10px 0 0; max-height: 70vh; overflow-y: auto; }
+.tt-root.compact .tt-more button { padding: 13px 14px; font-size: 1.1rem; }
+.tt-root.compact .tt-selectmode { bottom: 150px; }
+.tt-mode-on.compact-mode-touch .selection-bar { bottom: 104px; overflow-x: auto; flex-wrap: nowrap; }
+.tt-root.touch .tt-icon { min-width: 48px; min-height: 44px; }

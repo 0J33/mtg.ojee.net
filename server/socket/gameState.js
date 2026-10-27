@@ -33,6 +33,10 @@ function createCardInstance(cardData, overrides = {}) {
         layout: cardData.layout || 'normal',
         x: 0,
         y: 0,
+        // Mat-local table position in cm (see tableLayout.js); null until
+        // the card is on the battlefield and has been placed.
+        px: null,
+        py: null,
         tapped: false,
         tappedFor: null, // color that was added to mana pool when this was tapped (for refund on untap)
         bfRow: null, // override for battlefield row: 'creatures' | 'artifacts' | 'lands' | 'other' | null (auto)
@@ -162,6 +166,9 @@ function createPlayerState(userId, username) {
         // player can ignore them or drop to 0 lands per turn.
         drewThisTurn: false,
         landsPlayedThisTurn: 0,
+        // Playmat look on the 3d table: preset name, optional image url,
+        // optional card-sleeve colour. Public (everyone sees your mat).
+        mat: { preset: 'midnight', image: null, sleeve: null },
     };
 }
 
@@ -328,6 +335,22 @@ function shuffleArray(arr) {
 // opts.spectatorPerspectiveOf — when set on a spectator, return state as if
 // from that player's view (their hand visible, others hidden). Used for the
 // "spectate as <player>" coaching mode.
+// A face-down permanent is visible to its controller only (and to
+// spectators watching everything). Everyone else gets the physical card —
+// where it is, whether it's tapped, its counters — without its identity.
+const FACE_DOWN_KEEP = ['instanceId', 'faceDown', 'tapped', 'px', 'py', 'zIndex', 'counters',
+    'damage', 'attachedTo', 'isToken', 'phasedOut', 'rotated180', 'goaded',
+    'attackingPlayerId', 'suspendCounters', 'notes', 'controllerOriginal'];
+function redactFaceDown(card) {
+    const out = { name: '', hiddenFace: true };
+    for (const k of FACE_DOWN_KEEP) if (card[k] !== undefined) out[k] = card[k];
+    return out;
+}
+function redactZone(cards, canSee) {
+    if (canSee || !Array.isArray(cards)) return cards;
+    return cards.map(c => (c && c.faceDown ? redactFaceDown(c) : c));
+}
+
 function getRoomStateForPlayer(room, userId, opts = {}) {
     const isSpectator = !!opts.isSpectator;
     const perspective = isSpectator ? (opts.spectatorPerspectiveOf || null) : null;
@@ -443,14 +466,15 @@ function getRoomStateForPlayer(room, userId, opts = {}) {
                 landsPlayedThisTurn: p.landsPlayedThisTurn || 0,
                 deckTokens: p.deckTokens || [],
                 connected: !!p.socketId,
+                mat: p.mat || { preset: 'midnight', image: null, sleeve: null },
                 zones: {
                     hand: canSeeHand ? p.zones.hand : p.zones.hand.map(() => ({ hidden: true })),
                     handCount: p.zones.hand.length,
                     library: [],
                     libraryCount: p.zones.library.length,
-                    battlefield: p.zones.battlefield,
+                    battlefield: redactZone(p.zones.battlefield, canSeeHand),
                     graveyard: p.zones.graveyard,
-                    exile: p.zones.exile,
+                    exile: redactZone(p.zones.exile, canSeeHand),
                     commandZone: p.zones.commandZone,
                     // The new zones — only the player themselves (or a
                     // spectator with their perspective) sees the contents of
@@ -489,6 +513,7 @@ function snapshotState(room) {
             conceded: !!p.conceded,
             handSizeEnforce: !!p.handSizeEnforce,
             mulliganBottomPending: p.mulliganBottomPending || 0,
+            mat: p.mat,
             zones: p.zones,
         })),
         turnIndex: room.turnIndex,

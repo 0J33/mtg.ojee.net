@@ -16,6 +16,8 @@ const cardInstanceSchema = new mongoose.Schema({
     layout: { type: String },
     x: { type: Number, default: 0 },
     y: { type: Number, default: 0 },
+    px: { type: Number, default: null },
+    py: { type: Number, default: null },
     tapped: { type: Boolean, default: false },
     tappedFor: { type: String, default: null },
     bfRow: { type: String, default: null },
@@ -63,6 +65,7 @@ const playerStateSchema = new mongoose.Schema({
     commanderDamageFrom: { type: Map, of: Number, default: {} },
     infect: { type: Number, default: 0 },
     commanderTax: { type: Number, default: 0 },
+    mat: { type: mongoose.Schema.Types.Mixed, default: null },
     background: { type: String, default: null },
     designations: {
         monarch: { type: Boolean, default: false },
