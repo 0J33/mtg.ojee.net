@@ -239,6 +239,12 @@ node demo/bots.mjs "$(cat ~/.cache/mtg-tabletop/url.txt)" ROOMCODE bob carol --p
 demo/stop.sh
 ```
 
+`run.sh` also keeps a **demo table** open: a public table hosted by the bot
+alice, with bob and carol seated (code in `~/.cache/mtg-tabletop/demo-room.txt`,
+recreated whenever the server restarts). Sit down from the home screen, load
+a deck, and the host starts the game; the bots mulligan and take simple turns.
+In chat, `!start` starts right away and `!restart` begins a fresh game.
+
 the link changes if the tunnel has to be recreated — always use the file.
 the demo has its own database (`~/.cache/mtg-tabletop/mongodata`), so real
 mtg.ojee.net accounts don't exist there: register fresh ones or use the

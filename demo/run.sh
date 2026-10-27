@@ -62,14 +62,28 @@ start_tunnel() {
     echo "[demo] tunnel failed, retrying later"; return 1
 }
 
+# The demo table: a public table hosted by a bot (alice) with bob and carol
+# seated, ready for anyone to sit down. Recreated whenever its bots exit.
+table_up() { [ -f "$STATE/table.pid" ] && kill -0 "$(cat "$STATE/table.pid")" 2>/dev/null; }
+start_table() {
+    ( cd "$DIR" && node demo/setup.mjs "http://localhost:$PORT" >> "$STATE/logs/table.log" 2>&1 )
+    ( cd "$DIR" && setsid nohup node demo/bots.mjs "http://localhost:$PORT" new alice bob carol --play --host \
+        --code-file="$STATE/demo-room.txt" >> "$STATE/logs/table.log" 2>&1 9>&- < /dev/null & echo $! > "$STATE/table.pid" )
+    sleep 3
+    echo "[demo] demo table: $(cat "$STATE/demo-room.txt" 2>/dev/null)"
+}
+
 mongo_up || start_mongo
 start_server   # always: picks up server code changes
 tunnel_up || start_tunnel
+table_up && kill "$(cat "$STATE/table.pid")" 2>/dev/null   # the old table died with the server
+start_table
 fails=0
 while true; do
     sleep 15
     mongo_up || { echo "[demo] mongod down, restarting"; start_mongo; }
     server_up || { echo "[demo] server down, restarting"; start_server; }
+    server_up && { table_up || { echo "[demo] demo table gone, recreating"; start_table; }; }
     if tunnel_up; then fails=0; else
         fails=$((fails + 1))
         # One miss can be a blip; two in a row means a new tunnel.
